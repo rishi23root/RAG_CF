@@ -19,3 +19,9 @@ Places where an AI suggestion was wrong: what it suggested, how it was caught, t
 - **Suggested:** cap each image at 12 million pixels, then let unpdf extract the page's images and pick the largest.
 - **Caught:** review. pdf.js decodes every image on a page as it reads it, so three images under the cap reached 257 MB. Measuring the fix also showed that scanned pages were never released, growing 26 MB a page.
 - **Fix:** add up the page's declared image pixels before anything is decoded (ADR-014), and release each page after extracting it.
+
+## 11 Dec 2026: highlight scroll tied to the wrong render callback (T-19)
+
+- **Suggested:** the built viewer scrolled to the highlight in `onRenderSuccess`, which reports the canvas, not the text layer that holds the highlight.
+- **Caught:** review of the diff, checked against the `react-pdf` source.
+- **Fix:** scroll in `onRenderTextLayerSuccess`.

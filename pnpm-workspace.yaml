@@ -5,3 +5,7 @@ allowBuilds:
   esbuild: true
   sharp: true
   workerd: true
+# unpdf must not pick up the web app's pdfjs-dist: with it, Node parses PDFs differently from the Worker.
+hoistPattern:
+  - "*"
+  - "!pdfjs-dist"

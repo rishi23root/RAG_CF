@@ -2,31 +2,26 @@
 
 import { useId, useState } from "react";
 import type { Citation } from "@/components/chat/events";
+import { useSourcePanel } from "@/components/pdf-viewer/source-panel";
 import { pageLabel } from "./pages";
 
 export function CitationChip({ citation }: { citation: Citation }) {
   const [open, setOpen] = useState(false);
-  const [pinned, setPinned] = useState(false);
   const id = useId();
   const pages = pageLabel(citation);
-  const close = () => {
-    setOpen(false);
-    setPinned(false);
-  };
+  const openSource = useSourcePanel();
 
   return (
     <span
       className="relative inline-block"
       onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => {
-        if (!pinned) setOpen(false);
-      }}
+      onMouseLeave={() => setOpen(false)}
       onFocus={() => setOpen(true)}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) close();
+        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") close();
+        if (event.key === "Escape") setOpen(false);
       }}
     >
       <button
@@ -35,10 +30,9 @@ export function CitationChip({ citation }: { citation: Citation }) {
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         className="mx-0.5 rounded border bg-secondary px-1 text-xs font-medium focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        onClick={() => {
-          if (pinned) return close();
-          setPinned(true);
-          setOpen(true);
+        onClick={(event) => {
+          setOpen(false);
+          openSource(citation, event.currentTarget);
         }}
       >
         [{citation.n}]

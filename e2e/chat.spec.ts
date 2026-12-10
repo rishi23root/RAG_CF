@@ -1,101 +1,32 @@
 import { expect, test, type Cookie, type Locator, type Page } from "@playwright/test";
-import { signUp } from "./sign-up";
-
-// The answer API does not exist yet: POST /api/chat/:id/messages is faked in the page with a stream
-// the test drives. Conversations and documents use the real API unless a test says otherwise.
+import {
+  ask,
+  box,
+  citation,
+  citations,
+  done,
+  fakeStream,
+  log,
+  openChat as openChatWith,
+  push,
+  sharedCookies,
+  status,
+  streamOpened,
+  token,
+  verdict,
+  frame,
+  type FakeWindow,
+} from "./chat-stream";
 
 // The sign-up limit is 5 per minute per IP, so the whole file shares one user.
 let shared: Cookie[] = [];
 
 test.beforeAll(async ({ browser }, info) => {
-  const context = await browser.newContext({ baseURL: info.project.use.baseURL });
-  await signUp(await context.newPage());
-  shared = await context.cookies();
-  await context.close();
+  shared = await sharedCookies(browser, info.project.use.baseURL);
 });
 
-type FakeChat = { questions: string[]; push?: (text: string) => void; close?: () => void };
-type FakeWindow = Window & { __chat: FakeChat; __xss?: number };
-
-async function fakeStream(page: Page) {
-  await page.addInitScript(() => {
-    const chat: FakeChat = { questions: [] };
-    (window as unknown as FakeWindow).__chat = chat;
-    const real = window.fetch.bind(window);
-    window.fetch = async (input, init) => {
-      const url = String(input);
-      if (init?.method !== "POST" || !/\/api\/chat\/[^/]+\/messages$/.test(url)) {
-        return real(input, init);
-      }
-      chat.questions.push((JSON.parse(String(init.body)) as { question: string }).question);
-      const encoder = new TextEncoder();
-      const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          chat.push = (text) => controller.enqueue(encoder.encode(text));
-          chat.close = () => controller.close();
-        },
-      });
-      return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
-    };
-  });
-}
-
-const frame = (event: string, data: unknown) =>
-  `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-const status = (stage: string) => frame("status", { stage });
-const token = (text: string) => frame("token", { text });
-const verdict = (data: object) => frame("verdict", data);
-const done = () => frame("done", { messageId: "m1" });
-
-async function push(page: Page, ...frames: string[]) {
-  await page.evaluate(
-    (text) => (window as unknown as FakeWindow).__chat.push!(text),
-    frames.join(""),
-  );
-}
-
-const citation = (n: number, extra: object = {}) => ({
-  n,
-  documentId: "doc",
-  versionId: "ver",
-  versionNo: 3,
-  title: "Handbook",
-  pageStart: 12,
-  pageEnd: 12,
-  chunkId: `chunk-${n}`,
-  kind: "text",
-  snippet: `Passage number ${n} about the fee.`,
-  source: "text",
-  ...extra,
-});
-const citations = (...list: object[]) => frame("citations", { citations: list });
-
-async function openChat(page: Page, path = "/chat") {
-  await page.context().addCookies(shared);
-  // The list is fetched after hydration, so this also means the handlers are attached.
-  const loaded = page.waitForResponse(
-    (r) => r.url().endsWith("/api/conversations") && r.request().method() === "GET",
-  );
-  await page.goto(path);
-  await loaded;
-}
-
-const log = (page: Page) => page.getByRole("log", { name: "Conversation" });
-const box = (page: Page) => page.getByRole("textbox", { name: "Question" });
+const openChat = (page: Page, path?: string) => openChatWith(page, shared, path);
 const chips = (page: Page) => page.getByRole("list", { name: "Documents searched" });
-
-async function streamOpened(page: Page, count: number) {
-  await page.waitForFunction(
-    (n) => (window as unknown as FakeWindow).__chat.questions.length === n,
-    count,
-  );
-}
-
-async function ask(page: Page, question: string, count = 1) {
-  await box(page).fill(question);
-  await page.getByRole("button", { name: "Ask" }).click();
-  await streamOpened(page, count);
-}
 
 const uniqueTag = () => Math.random().toString(36).slice(2, 10);
 const origin = (page: Page) => ({ Origin: new URL(page.url()).origin });
@@ -126,8 +57,9 @@ test("asks, streams the answer with its stages, and previews a citation", async 
   await expect(log(page).locator("article")).toHaveAttribute("aria-busy", "true");
 
   await push(page, token("20 and is paid monthly [1]."), citations(citation(1)));
+  // Focus shows the preview; a click opens the source panel instead (see source-viewer.spec.ts).
   const chip = page.getByRole("button", { name: "Source 1: Handbook" });
-  await chip.click();
+  await chip.focus();
   const preview = page.getByRole("group", { name: "Preview of source 1" });
   await expect(preview).toBeVisible();
 
@@ -406,6 +338,13 @@ test("ask, scope and citation chips work with the keyboard only", async ({ page 
   const preview = page.getByRole("group", { name: "Preview of source 1" });
   await expect(preview).toContainText("OCR");
   await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "Handbook" });
+  await expect(dialog).toBeVisible();
+  await expect(preview).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  // Closing the panel returns focus to the chip, which previews again.
+  await expect(chip).toBeFocused();
   await expect(preview).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(preview).toHaveCount(0);
