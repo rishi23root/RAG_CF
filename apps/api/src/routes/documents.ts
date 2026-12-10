@@ -3,7 +3,11 @@ import express, { Router, type RequestHandler } from "express";
 import { pipeline, Readable } from "node:stream";
 import { z } from "zod";
 import {
+  BulkDeleteRequestSchema,
+  BulkDeleteResponseSchema,
+  DeleteDocumentResponseSchema,
   DocumentDetailSchema,
+  DocumentIdSchema,
   DocumentListResponseSchema,
   LIMITS,
   UploadResponseSchema,
@@ -13,6 +17,7 @@ import {
   type UploadResponse,
 } from "@docchat/shared";
 import {
+  beginDocumentDeletion,
   createDocument,
   createVersion,
   deleteDocument,
@@ -29,6 +34,7 @@ import { newId } from "../lib/ids";
 import { AppError } from "../middleware/error";
 import { rateLimitUpload } from "../middleware/rate-limit";
 import { requireCtx, requireSession } from "../middleware/session";
+import { startDeletion } from "../workflows/delete";
 import { sniffMime } from "../services/sniff";
 import { deleteOriginal, getOriginal, originalKey, putOriginal } from "../services/storage";
 
@@ -58,6 +64,38 @@ const BodyErrorSchema = z.object({ type: z.string().optional(), status: z.number
 
 const invalidInput = () => new AppError("INVALID_INPUT", 400, "Invalid request.");
 const notFound = () => new AppError("NOT_FOUND", 404, "Document not found.");
+
+const parseJson = express.json({ limit: "16kb" });
+
+// Parses the body for these routes only. A router-wide parser would consume streams other routers read.
+const jsonBody: RequestHandler = (req, res, next) => {
+  // express.json skips other content types, so a body sent as text/plain would be ignored silently.
+  // req.is() returns null when there is no body; a Content-Length of 0 is no body either.
+  const sentBody = req.headers["content-length"] !== "0";
+  if (req.is("application/json") === false && sentBody) {
+    next(new AppError("VALIDATION", 400, "Request body must be valid JSON."));
+    return;
+  }
+  parseJson(req, res, (err?: unknown) => {
+    if (err) {
+      next(new AppError("VALIDATION", 400, "Request body must be valid JSON."));
+      return;
+    }
+    next();
+  });
+};
+
+function parseBody<S extends z.ZodType>(schema: S, body: unknown): z.output<S> {
+  const result = schema.safeParse(body);
+  if (result.success) return result.data as z.output<S>;
+  const message = result.error.issues
+    .map((issue) => {
+      const path = issue.path.map(String).join(".");
+      return path ? `${path}: ${issue.message}` : issue.message;
+    })
+    .join("; ");
+  throw new AppError("VALIDATION", 400, message);
+}
 
 const parseRaw = express.raw({ type: () => true, limit: LIMITS.maxFileBytes });
 const readBody: RequestHandler = (req, res, next) => {
@@ -361,8 +399,61 @@ const getDocumentHandler: RequestHandler = async (req, res, next) => {
   }
 };
 
+/**
+ * Starts the deletion of one document. A repeat DELETE of a document already being deleted returns
+ * the same receipt and starts nothing. Other workspaces' ids and unknown ids are 404.
+ */
+const deleteDocumentHandler: RequestHandler = async (req, res, next) => {
+  try {
+    const ctx = requireCtx(req);
+    const parsed = DocumentIdSchema.safeParse(req.params.id);
+    if (!parsed.success) throw notFound();
+    const id = parsed.data;
+    const begun = await beginDocumentDeletion(ctx, id);
+    if (!begun) throw notFound();
+    // A false start is not an error here: the cron sweeper retries it.
+    if (begun.created) {
+      await startDeletion({ workspaceId: ctx.workspaceId, documentId: id, receiptId: begun.receiptId });
+    }
+    const body = DeleteDocumentResponseSchema.parse({ receiptId: begun.receiptId });
+    res.status(202).json(body);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Starts the deletion of up to BULK_DELETE_MAX documents. Every id is checked before any change,
+ * so one unknown or foreign id returns 404 with nothing deleted.
+ */
+const bulkDeleteHandler: RequestHandler = async (req, res, next) => {
+  try {
+    const ctx = requireCtx(req);
+    const body = parseBody(BulkDeleteRequestSchema, req.body);
+    const ids = [...new Set(body.ids)];
+    for (const id of ids) {
+      if (!(await getDocument(ctx, id))) throw notFound();
+    }
+    const receiptIds: string[] = [];
+    for (const id of ids) {
+      const begun = await beginDocumentDeletion(ctx, id);
+      if (!begun) throw notFound();
+      if (begun.created) {
+        await startDeletion({ workspaceId: ctx.workspaceId, documentId: id, receiptId: begun.receiptId });
+      }
+      receiptIds.push(begun.receiptId);
+    }
+    const response = BulkDeleteResponseSchema.parse({ receiptIds });
+    res.status(202).json(response);
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const documentsRouter = Router();
 documentsRouter.get("/documents", requireSession, listDocumentsHandler);
 documentsRouter.get("/documents/:id", requireSession, getDocumentHandler);
 documentsRouter.post("/documents", requireSession, rateLimitUpload, readBody, upload);
 documentsRouter.get("/documents/:id/file", requireSession, download);
+documentsRouter.post("/documents/bulk-delete", requireSession, jsonBody, bulkDeleteHandler);
+documentsRouter.delete("/documents/:id", requireSession, deleteDocumentHandler);

@@ -295,6 +295,16 @@ const cases: IsolationCase[] = [
     kind: "update",
     run: (ctx, a) => receipts.updateReceipt(ctx, a.receiptId, { status: "verified" }),
   },
+  {
+    name: "beginDocumentDeletion",
+    kind: "update",
+    run: (ctx, a) => documents.beginDocumentDeletion(ctx, a.documentId),
+  },
+  {
+    name: "findReceiptForTarget",
+    kind: "read",
+    run: (ctx, a) => receipts.findReceiptForTarget(ctx, "document", a.documentId),
+  },
 ];
 
 describe("repositories: workspace isolation", () => {

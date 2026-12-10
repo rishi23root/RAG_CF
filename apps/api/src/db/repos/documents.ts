@@ -1,6 +1,8 @@
 import { newId } from "../../lib/ids";
+import { db } from "../client";
 import { deleteScoped, getScoped, insertScoped, listScoped, updateScoped } from "../scoped";
 import type { Ctx, DocumentRow, VersionRow } from "../types";
+import { createReceipt, findReceiptForTarget } from "./receipts";
 
 export async function createDocument(
   ctx: Ctx,
@@ -51,6 +53,39 @@ export function updateDocument(
 
 export function deleteDocument(ctx: Ctx, id: string): Promise<boolean> {
   return deleteScoped(ctx, "documents", { id });
+}
+
+/**
+ * Starts deleting a document: the receipt and the 'deleting' mark are written in one D1 batch.
+ * Concurrent DELETEs of one document get one receipt. Returns null when the document is not the caller's.
+ */
+export async function beginDocumentDeletion(
+  ctx: Ctx,
+  documentId: string,
+): Promise<{ receiptId: string; created: boolean } | null> {
+  const now = Date.now();
+  const receiptId = newId();
+  const [receiptInsert] = await db().batch([
+    db()
+      .prepare(
+        "INSERT INTO deletion_receipts (id, workspace_id, target_type, target_id, status, counts_json, started_at, verified_at) SELECT ?, ?, 'document', ?, 'running', NULL, ?, NULL WHERE EXISTS (SELECT 1 FROM documents WHERE id = ? AND workspace_id = ? AND state = 'active')",
+      )
+      .bind(receiptId, ctx.workspaceId, documentId, now, documentId, ctx.workspaceId),
+    db()
+      .prepare("UPDATE documents SET state = 'deleting', updated_at = ? WHERE id = ? AND workspace_id = ? AND state = 'active'")
+      .bind(now, documentId, ctx.workspaceId),
+  ]);
+  if ((receiptInsert?.meta.changes ?? 0) > 0) return { receiptId, created: true };
+
+  const document = await getDocument(ctx, documentId);
+  if (!document) return null;
+  if (document.state === "deleting") {
+    const existing = await findReceiptForTarget(ctx, "document", documentId);
+    if (existing) return { receiptId: existing.id, created: false };
+    const created = await createReceipt(ctx, { target_type: "document", target_id: documentId });
+    return { receiptId: created.id, created: true };
+  }
+  return null;
 }
 
 export async function createVersion(
