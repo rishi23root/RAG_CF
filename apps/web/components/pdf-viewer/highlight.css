@@ -1,0 +1,5 @@
+/* Matched text keeps its layout; only the background shows the passage. */
+.textLayer mark {
+  color: transparent;
+  background: rgb(255 214 0 / 0.45);
+}

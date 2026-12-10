@@ -13,3 +13,9 @@ Places where an AI suggestion was wrong: what it suggested, how it was caught, t
 - **Suggested:** the plan for the SQL helper allowed identifiers matching `/^[a-z_]+$/`.
 - **Caught:** the repository tests. `r2_key` and `sha256` contain digits, so creating a version threw.
 - **Fix:** the pattern is `/^[a-z0-9_]+$/`.
+
+## 11 Dec 2026: highlight scroll tied to the wrong render callback (T-19)
+
+- **Suggested:** the built viewer scrolled to the highlight in `onRenderSuccess`, which reports the canvas, not the text layer that holds the highlight.
+- **Caught:** review of the diff, checked against the `react-pdf` source.
+- **Fix:** scroll in `onRenderTextLayerSuccess`.

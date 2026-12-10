@@ -160,3 +160,14 @@ export const DocumentDetailSchema = DocumentSummarySchema.extend({
   warnings: z.array(z.string()),
 });
 export type DocumentDetail = z.infer<typeof DocumentDetailSchema>;
+
+export const ChunkResponseSchema = z.object({
+  chunk: z.object({
+    text: z.string(),
+    pageStart: z.number().nullable(),
+    pageEnd: z.number().nullable(),
+    kind: z.enum(["text", "table", "ocr"]),
+    headingPath: z.string().nullable(),
+  }),
+});
+export type ChunkResponse = z.infer<typeof ChunkResponseSchema>;
