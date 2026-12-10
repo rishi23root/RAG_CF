@@ -2,7 +2,16 @@ import { env } from "cloudflare:workers";
 import express, { Router, type RequestHandler } from "express";
 import { pipeline, Readable } from "node:stream";
 import { z } from "zod";
-import { LIMITS, UploadResponseSchema, type UploadResponse } from "@docchat/shared";
+import {
+  DocumentDetailSchema,
+  DocumentListResponseSchema,
+  LIMITS,
+  UploadResponseSchema,
+  type DocumentDetail,
+  type DocumentListResponse,
+  type DocumentSummary,
+  type UploadResponse,
+} from "@docchat/shared";
 import {
   createDocument,
   createVersion,
@@ -15,7 +24,7 @@ import {
   updateVersion,
 } from "../db/repos/documents";
 import { createSource, listSources } from "../db/repos/sources";
-import type { Ctx, SourceRow } from "../db/types";
+import type { Ctx, DocumentRow, SourceRow, VersionRow } from "../db/types";
 import { newId } from "../lib/ids";
 import { AppError } from "../middleware/error";
 import { rateLimitUpload } from "../middleware/rate-limit";
@@ -241,6 +250,119 @@ const download: RequestHandler = async (req, res, next) => {
   }
 };
 
+const WarningsSchema = z.array(z.string());
+
+/** The shown version's warnings; bad JSON reads as none. */
+function parseWarnings(json: string | null): string[] {
+  if (!json) return [];
+  try {
+    const parsed = WarningsSchema.safeParse(JSON.parse(json));
+    return parsed.success ? parsed.data : [];
+  } catch {
+    return [];
+  }
+}
+
+/** The newest version ("latest") and the one shown: the active version, else the newest. */
+function pickVersions(
+  document: DocumentRow,
+  versions: VersionRow[],
+): { latest: VersionRow; shown: VersionRow } | null {
+  const own = versions.filter((v) => v.document_id === document.id);
+  const latest = own[0];
+  if (!latest) return null;
+  const shown = own.find((v) => v.id === document.active_version_id) ?? latest;
+  return { latest, shown };
+}
+
+function sourceTypeOf(sources: SourceRow[], document: DocumentRow): DocumentSummary["source"] {
+  const source = sources.find((s) => s.id === document.source_id);
+  if (!source) throw new Error("document without a source");
+  return source.type;
+}
+
+function summarize(
+  document: DocumentRow,
+  sources: SourceRow[],
+  picked: { latest: VersionRow; shown: VersionRow },
+): DocumentSummary {
+  const { latest, shown } = picked;
+  return {
+    id: document.id,
+    title: document.title,
+    filename: shown.filename,
+    mime: document.mime,
+    source: sourceTypeOf(sources, document),
+    status: latest.status,
+    progress: latest.progress,
+    versionNo: shown.version_no,
+    sizeBytes: shown.size_bytes,
+    pageCount: shown.page_count,
+    createdAt: document.created_at,
+    updatedAt: document.updated_at,
+  };
+}
+
+const listDocumentsHandler: RequestHandler = async (req, res, next) => {
+  try {
+    const ctx = requireCtx(req);
+    const [documents, versions, sources] = await Promise.all([
+      listDocuments(ctx),
+      listVersions(ctx),
+      listSources(ctx),
+    ]);
+    const items = documents.flatMap((document) => {
+      if (document.state !== "active") return [];
+      const picked = pickVersions(document, versions);
+      return picked ? [summarize(document, sources, picked)] : [];
+    });
+    const body: DocumentListResponse = DocumentListResponseSchema.parse({ items });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(body);
+  } catch (err) {
+    next(err);
+  }
+};
+
+const getDocumentHandler: RequestHandler = async (req, res, next) => {
+  try {
+    const ctx = requireCtx(req);
+    const document = await getDocument(ctx, String(req.params.id));
+    if (document?.state !== "active") throw notFound();
+    const [versions, sources] = await Promise.all([
+      listVersions(ctx, document.id),
+      listSources(ctx),
+    ]);
+    const picked = pickVersions(document, versions);
+    if (!picked) throw notFound();
+    const body: DocumentDetail = DocumentDetailSchema.parse({
+      ...summarize(document, sources, picked),
+      versions: versions
+        .filter((v) => v.document_id === document.id)
+        .map((v) => ({
+          id: v.id,
+          versionNo: v.version_no,
+          filename: v.filename,
+          status: v.status,
+          progress: v.progress,
+          pagesDone: v.pages_done,
+          pageCount: v.page_count,
+          sizeBytes: v.size_bytes,
+          errorCode: v.error_code,
+          createdAt: v.created_at,
+          activatedAt: v.activated_at,
+        })),
+      warnings: parseWarnings(picked.shown.warnings_json),
+    });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(body);
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const documentsRouter = Router();
+documentsRouter.get("/documents", requireSession, listDocumentsHandler);
+documentsRouter.get("/documents/:id", requireSession, getDocumentHandler);
 documentsRouter.post("/documents", requireSession, rateLimitUpload, readBody, upload);
 documentsRouter.get("/documents/:id/file", requireSession, download);
