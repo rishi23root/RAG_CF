@@ -1,6 +1,14 @@
 import { assignCaptions, blockMarkdown } from "./markdown";
-import { buildLines, dropPageFurniture, median, unionBox, type Line, type PageLines } from "./lines";
-import { ANCHOR_TOL, splitUnits, type TableDraft, type Unit } from "./tables";
+import {
+  ANCHOR_TOL,
+  buildLines,
+  dropPageFurniture,
+  median,
+  unionBox,
+  type Line,
+  type PageLines,
+} from "./lines";
+import { splitUnits, type TableDraft, type Unit } from "./tables";
 import type { Block, ParsedPage, RawPage } from "./types";
 
 /** A heading candidate passes the size test at this multiple of the body size. */

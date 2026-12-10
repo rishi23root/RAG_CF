@@ -242,6 +242,58 @@ describe("buildLayout", () => {
     expect(buildLayout([middle])[0]?.markdown).toContain("- 7 -");
   });
 
+  it("keeps a table header that repeats on every page", () => {
+    const header = ["Date", "Reference", "Description", "Amount"];
+    const columns = [50, 140, 240, 450];
+    const pages: RawPage[] = [1, 2, 3].map((page) => {
+      const items: TextItem[] = header.map((text, column) => item(text, columns[column] ?? 0, 800));
+      for (let row = 0; row < 5; row++) {
+        const number = String((page - 1) * 5 + row + 1).padStart(2, "0");
+        const cells = [`2026-01-${number}`, `TX-10${number}`, `Item ${number}`, `${number}.00`];
+        cells.forEach((text, column) => items.push(item(text, columns[column] ?? 0, 784 - 16 * row)));
+      }
+      return { page, width: 595, height: 842, scanned: false, items };
+    });
+
+    const built = buildLayout(pages);
+    const tables = tablesIn(allBlocks(built));
+
+    expect(tables).toHaveLength(1);
+    const [table] = tables;
+    expect(built[0]?.blocks).toContain(table);
+    expect(table?.page_start).toBe(1);
+    expect(table?.page_end).toBe(3);
+    expect(table?.rows).toHaveLength(16);
+    expect(table?.rows[0]).toEqual(header);
+    expect(table?.rows[1]?.[1]).toBe("TX-1001");
+    expect(table?.rows[15]?.[1]).toBe("TX-1015");
+    for (const row of table?.rows.slice(1) ?? []) {
+      expect(row).not.toEqual(header);
+    }
+  });
+
+  it("still removes a two-part running header", () => {
+    const pages: RawPage[] = [1, 2, 3].map((page) => ({
+      page,
+      width: 595,
+      height: 842,
+      scanned: false,
+      items: [
+        item("Quarterly report", 50, 800),
+        item("Internal", 450, 800),
+        item(`Body text on page ${page}.`, 50, 600),
+      ],
+    }));
+
+    const built = buildLayout(pages);
+
+    built.forEach((page, index) => {
+      expect(page.markdown).not.toContain("Quarterly report");
+      expect(page.markdown).not.toContain("Internal");
+      expect(page.markdown).toContain(`Body text on page ${index + 1}.`);
+    });
+  });
+
   it("does not join a line with one aligned cell into a table run", () => {
     const page: RawPage = {
       page: 1,

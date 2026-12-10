@@ -17,6 +17,10 @@ const PAGE_NUMBER_PATTERNS: readonly RegExp[] = [
   /^[-–—]\s*\d+\s*[-–—]$/,
 ];
 const BOX_DECIMALS = 100;
+/** Column anchors closer than this many points are one column. */
+export const ANCHOR_TOL = 6;
+/** A running line is kept when a neighbour multi line has this many segments aligned with it. */
+const TABLE_NEIGHBOUR_SEGMENTS = 2;
 
 /** Text that sits at one x run. A line with 2 or more segments is a multi line. */
 export interface Segment {
@@ -72,6 +76,11 @@ function weightedMedian(pairs: { value: number; weight: number }[]): number {
 
 export function isMulti(line: Line): boolean {
   return line.segments.length >= 2;
+}
+
+/** How many of a line's segments have an x within the tolerance of one of `xs`. */
+export function countAligned(line: Line, xs: number[]): number {
+  return line.segments.filter((segment) => xs.some((x) => Math.abs(segment.x - x) <= ANCHOR_TOL)).length;
 }
 
 export function lineFromSegments(y: number, segments: Segment[]): Line {
@@ -181,6 +190,22 @@ function isEdgePageNumber(line: Line, height: number): boolean {
   return inEdge && PAGE_NUMBER_PATTERNS.some((pattern) => pattern.test(line.text));
 }
 
+/**
+ * A running line that is a table row (a multi line with a neighbouring multi line aligned to it,
+ * as a repeated table header is) is kept. Neighbours are read from the page's lines before step 2.
+ */
+function isTableRow(lines: Line[], index: number): boolean {
+  const line = lines[index];
+  if (!line || !isMulti(line)) {
+    return false;
+  }
+  const xs = line.segments.map((segment) => segment.x);
+  return [lines[index - 1], lines[index + 1]].some(
+    (neighbour) =>
+      neighbour !== undefined && isMulti(neighbour) && countAligned(neighbour, xs) >= TABLE_NEIGHBOUR_SEGMENTS,
+  );
+}
+
 /** Step 2: drops running headers and footers (on most pages) and edge page numbers. */
 export function dropPageFurniture(pages: PageLines[]): PageLines[] {
   const textPages = pages.filter((page) => !page.scanned);
@@ -202,7 +227,11 @@ export function dropPageFurniture(pages: PageLines[]): PageLines[] {
     }
     return {
       ...page,
-      lines: page.lines.filter((line) => !running.has(lineKey(line)) && !isEdgePageNumber(line, page.height)),
+      lines: page.lines.filter(
+        (line, index) =>
+          !isEdgePageNumber(line, page.height) &&
+          (!running.has(lineKey(line)) || isTableRow(page.lines, index)),
+      ),
     };
   });
 }

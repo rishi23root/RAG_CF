@@ -1,7 +1,5 @@
-import { isMulti, lineFromSegments, type Line } from "./lines";
+import { ANCHOR_TOL, countAligned, isMulti, lineFromSegments, type Line } from "./lines";
 
-/** Column anchors closer than this many points are one column. */
-export const ANCHOR_TOL = 6;
 /** A multi line joins a table run only with this many segments at existing anchors. */
 const MIN_ALIGNED_SEGMENTS = 2;
 /** A table needs at least this many multi lines. */
@@ -68,13 +66,9 @@ function mergeAnchors(values: number[]): number[] {
 }
 
 /** The segments of a multi line whose x sits within the tolerance of an existing anchor. */
-function alignedSegments(line: Line, anchors: number[]): number {
-  return line.segments.filter((segment) => anchors.some((anchor) => near(segment.x, anchor))).length;
-}
-
 /** A multi line joins a run when at least two of its segments sit at existing anchors. */
 function joinsRun(line: Line, anchors: number[]): boolean {
-  return isMulti(line) && alignedSegments(line, anchors) >= MIN_ALIGNED_SEGMENTS;
+  return isMulti(line) && countAligned(line, anchors) >= MIN_ALIGNED_SEGMENTS;
 }
 
 /** A single-segment line that continues the previous line's cell in its column. */
