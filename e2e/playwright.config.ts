@@ -2,9 +2,9 @@ import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = 8788;
+const PORT = Number(process.env.E2E_PORT ?? 8788);
 const BASE_URL = `http://localhost:${PORT}`;
-const STATE = ".wrangler/state-12";
+const STATE = process.env.E2E_STATE ?? ".wrangler/state-12";
 // Cloudflare's public always-pass Turnstile test secret. The matching site key is in wrangler.jsonc.
 const TURNSTILE_TEST_SECRET = "1x0000000000000000000000000000000AA";
 // Generated per run; never stored.
