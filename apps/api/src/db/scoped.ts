@@ -100,6 +100,10 @@ export async function updateScoped(
   patch: Record<string, SqlValue | undefined>,
   idColumn = "id",
 ): Promise<boolean> {
+  // A row never changes workspace or identity through an update.
+  for (const key of ["workspace_id", "id", idColumn]) {
+    if (Object.hasOwn(patch, key)) throw new Error(`update may not set ${key}`);
+  }
   const entries = Object.entries(patch).filter(
     (entry): entry is [string, SqlValue] => entry[1] !== undefined,
   );

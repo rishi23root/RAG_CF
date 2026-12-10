@@ -376,4 +376,27 @@ describe("repositories: identifiers", () => {
       sources.updateSource(ctx, ids.sourceId, { ["name = 'x' --"]: "y" } as never),
     ).rejects.toThrow();
   });
+
+  it("updateScoped refuses to change workspace_id or the id column", async () => {
+    const ctxA = await seedCtx();
+    const idsA = await seedAll(ctxA);
+    const ctxB = await seedCtx();
+    await seedAll(ctxB);
+
+    const beforeA = await snapshot(ctxA.workspaceId);
+    const beforeB = await snapshot(ctxB.workspaceId);
+
+    await expect(
+      sources.updateSource(ctxA, idsA.sourceId, { workspace_id: ctxB.workspaceId } as never),
+    ).rejects.toThrow();
+    await expect(
+      sources.updateSource(ctxA, idsA.sourceId, { id: newId() } as never),
+    ).rejects.toThrow();
+    await expect(
+      chunks.updateInsight(ctxA, idsA.versionId, { version_id: idsA.freeVersionId } as never),
+    ).rejects.toThrow();
+
+    expect(await snapshot(ctxA.workspaceId)).toBe(beforeA);
+    expect(await snapshot(ctxB.workspaceId)).toBe(beforeB);
+  });
 });
