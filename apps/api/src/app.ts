@@ -8,10 +8,17 @@ import { errorMiddleware } from "./middleware/error";
 import { originCheck } from "./middleware/origin";
 import { rateLimitAuth } from "./middleware/rate-limit";
 import { conversationsRouter } from "./routes/conversations";
+import { createChatRouter, type ChatDeps } from "./routes/chat";
+import { appDeps } from "./lib/deps";
 
 export const API_VERSION = "0.0.0";
 
-export function createApp(): Express {
+export interface AppOptions {
+  /** Providers and stores for the routes that need them. Tests pass fakes; the Worker uses the real ones. */
+  appDeps?: (env: CloudflareEnv) => ChatDeps;
+}
+
+export function createApp(options: AppOptions = {}): Express {
   const app = express();
   app.disable("x-powered-by");
 
@@ -25,6 +32,7 @@ export function createApp(): Express {
   api.use(authExtRouter);
   api.use(meRouter);
   api.use(conversationsRouter);
+  api.use(createChatRouter(options.appDeps ?? appDeps));
   api.use(documentsRouter);
   // Throwaway routes for the ADR-009 spike (T-02A). Removed before the M-gate.
   api.use("/spike", spikeRouter);

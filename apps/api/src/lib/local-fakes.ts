@@ -3,7 +3,8 @@
 // Keys hold ids and numbers only: no chunk text is stored here (CLAUDE.md, rule 5).
 
 import { z } from "zod";
-import type { EmbeddingProvider } from "@docchat/providers";
+import type { ChatModel, ChatRequest, EmbeddingProvider } from "@docchat/providers";
+import { REWRITE_PROMPT } from "@docchat/rag";
 import type { ChunkVector, ChunkVectorMetadata, VectorStore } from "./vectors";
 
 const DIMENSIONS = 1024;
@@ -156,4 +157,37 @@ export function createLocalVectorStore(bucket: R2Bucket): VectorStore {
       }
     },
   };
+}
+
+const REWRITE_MARKER = "Last user question: ";
+const FIRST_SOURCE = /^\[1\] (\(.*?\)) (.*)$/m;
+
+/**
+ * Local-only chat model. It answers from the first source it is given (its first sentence, cited [1]),
+ * returns the question as the rewrite, and says NOT_FOUND when there is no source. Deterministic, no network.
+ */
+export class LocalSourceChatModel implements ChatModel {
+  readonly model = "local-source-chat";
+
+  async complete(request: ChatRequest): Promise<string> {
+    return this.reply(request);
+  }
+
+  async *stream(request: ChatRequest): AsyncGenerator<string> {
+    const text = this.reply(request);
+    for (let i = 0; i < text.length; i += 4) yield text.slice(i, i + 4);
+  }
+
+  private reply(request: ChatRequest): string {
+    const system = request.messages.find((m) => m.role === "system")?.content ?? "";
+    const user = request.messages.find((m) => m.role === "user")?.content ?? "";
+    if (system === REWRITE_PROMPT) {
+      const at = user.lastIndexOf(REWRITE_MARKER);
+      return (at >= 0 ? user.slice(at + REWRITE_MARKER.length) : user).trim();
+    }
+    const source = FIRST_SOURCE.exec(user)?.[2]?.trim();
+    if (!source) return "NOT_FOUND";
+    const first = source.split(/(?<=[.!?])\s/)[0] ?? source;
+    return `${first} [1]`;
+  }
 }

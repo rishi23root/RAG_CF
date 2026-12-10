@@ -1,6 +1,6 @@
 import { createWorkersAiProviders, isLocalDevRequest, type AiBinding, type Providers } from "@docchat/providers";
-import { FakeChatModel, FakeOcrProvider, FakeReranker } from "@docchat/providers/fakes";
-import { createLocalVectorStore, LocalHashEmbedder } from "./local-fakes";
+import { FakeOcrProvider, FakeReranker } from "@docchat/providers/fakes";
+import { createLocalVectorStore, LocalHashEmbedder, LocalSourceChatModel } from "./local-fakes";
 import { createVectorizeStore, type VectorStore } from "./vectors";
 
 /** Explicit local switch. Only the exact value "1" counts, and only with a local APP_URL (see useLocalFakes). */
@@ -39,8 +39,8 @@ export function appDeps(env: CloudflareEnv): AppDeps {
     const providers: Providers = {
       embedder: new LocalHashEmbedder(),
       reranker: new FakeReranker(),
-      chat: new FakeChatModel(),
-      fallbackChat: new FakeChatModel(),
+      chat: new LocalSourceChatModel(),
+      fallbackChat: new LocalSourceChatModel(),
       ocr: new FakeOcrProvider(""),
       converter: UNAVAILABLE_CONVERTER,
     };
