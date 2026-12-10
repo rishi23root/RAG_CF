@@ -3,10 +3,12 @@ import express, { Router, type RequestHandler } from "express";
 import { pipeline, Readable } from "node:stream";
 import { z } from "zod";
 import {
+  ChunkResponseSchema,
   DocumentDetailSchema,
   DocumentListResponseSchema,
   LIMITS,
   UploadResponseSchema,
+  type ChunkResponse,
   type DocumentDetail,
   type DocumentListResponse,
   type DocumentSummary,
@@ -23,6 +25,7 @@ import {
   updateDocument,
   updateVersion,
 } from "../db/repos/documents";
+import { getDocumentChunk } from "../db/repos/chunks";
 import { createSource, listSources } from "../db/repos/sources";
 import type { Ctx, DocumentRow, SourceRow, VersionRow } from "../db/types";
 import { newId } from "../lib/ids";
@@ -361,8 +364,32 @@ const getDocumentHandler: RequestHandler = async (req, res, next) => {
   }
 };
 
+const getChunkHandler: RequestHandler = async (req, res, next) => {
+  try {
+    const ctx = requireCtx(req);
+    const document = await getDocument(ctx, String(req.params.id));
+    if (document?.state !== "active") throw notFound();
+    const chunk = await getDocumentChunk(ctx, document.id, String(req.params.chunkId));
+    if (!chunk) throw notFound();
+    const body: ChunkResponse = ChunkResponseSchema.parse({
+      chunk: {
+        text: chunk.text,
+        pageStart: chunk.page_start,
+        pageEnd: chunk.page_end,
+        kind: chunk.kind,
+        headingPath: chunk.heading_path,
+      },
+    });
+    res.setHeader("Cache-Control", "private, no-store");
+    res.json(body);
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const documentsRouter = Router();
 documentsRouter.get("/documents", requireSession, listDocumentsHandler);
 documentsRouter.get("/documents/:id", requireSession, getDocumentHandler);
+documentsRouter.get("/documents/:id/chunks/:chunkId", requireSession, getChunkHandler);
 documentsRouter.post("/documents", requireSession, rateLimitUpload, readBody, upload);
 documentsRouter.get("/documents/:id/file", requireSession, download);
