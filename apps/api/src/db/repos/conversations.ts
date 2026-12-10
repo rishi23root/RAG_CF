@@ -1,3 +1,4 @@
+import { titleFromQuestion } from "@docchat/shared";
 import { newId } from "../../lib/ids";
 import { deleteScoped, getScoped, insertScoped, listScoped, updateScoped } from "../scoped";
 import type { ConversationRow, Ctx, MessageRow } from "../types";
@@ -82,7 +83,18 @@ export async function createMessage(
     table: "conversations",
     id: input.conversation_id,
   });
-  return inserted ? row : null;
+  if (!inserted) return null;
+  // Every saved message bumps updated_at. The first user message names an "Untitled" conversation.
+  const patch: Partial<Pick<ConversationRow, "title">> = {};
+  if (input.role === "user") {
+    const conversation = await getConversation(ctx, input.conversation_id);
+    const messages = await listMessages(ctx, input.conversation_id);
+    if (conversation?.title === "Untitled" && messages[0]?.id === row.id) {
+      patch.title = titleFromQuestion(input.content);
+    }
+  }
+  await updateConversation(ctx, input.conversation_id, patch);
+  return row;
 }
 
 export function getMessage(ctx: Ctx, id: string): Promise<MessageRow | null> {
