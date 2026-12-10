@@ -48,7 +48,8 @@ const STAGE_CODE: Record<Stage, ErrorCode> = {
 };
 
 type VersionPatch = Parameters<typeof updateVersion>[2];
-type LoadResult = { skip: true } | { skip: false; mime: string; title: string; r2Key: string };
+/** Step state holds ids, flags, mime and R2 keys only. The title is the filename, so the chunk step reads it. */
+type LoadResult = { skip: true } | { skip: false; mime: string; r2Key: string };
 interface ParseSummary {
   totalPages: number;
   pagesKnown: boolean;
@@ -123,6 +124,52 @@ function codeOf(error: unknown, stage: Stage): ErrorCode {
   return STAGE_CODE[stage];
 }
 
+/**
+ * Purges every superseded version of the document, except `keepVersionId`: vectors, chunk rows,
+ * insight, R2 objects and the original's key. Rows and objects that are already gone are skipped,
+ * so a repeat run deletes nothing and does not throw. Returns how many versions it visited.
+ */
+export async function purgeSuperseded(
+  ctx: Ctx,
+  deps: IngestDeps,
+  documentId: string,
+  keepVersionId: string,
+): Promise<number> {
+  const stale = (await listSupersededToPurge(ctx, documentId)).filter((v) => v.id !== keepVersionId);
+  for (const old of stale) {
+    const rows = await listChunks(ctx, old.id);
+    await deleteVectors(deps, rows.map((r) => r.id));
+    await deleteChunksByVersion(ctx, old.id);
+    await deleteInsight(ctx, old.id);
+    await deletePrefix(versionPrefix(ctx, documentId, old.id));
+    await updateVersion(ctx, old.id, { r2_key: null });
+  }
+  return stale.length;
+}
+
+/**
+ * Removes everything a version that lost activation left behind: its vectors, chunk rows, and every
+ * R2 object under its prefix (original and tmp/). The version ends superseded with no original.
+ * Safe to repeat: the second call finds nothing to delete and keeps the first superseded_at.
+ */
+export async function discardVersion(
+  ctx: Ctx,
+  deps: IngestDeps,
+  documentId: string,
+  versionId: string,
+  chunkCount: number,
+): Promise<void> {
+  await deleteVectors(deps, versionVectorIds(versionId, chunkCount));
+  await deleteChunksByVersion(ctx, versionId);
+  await deletePrefix(versionPrefix(ctx, documentId, versionId));
+  const current = await getVersion(ctx, versionId);
+  await updateVersion(ctx, versionId, {
+    status: "superseded",
+    superseded_at: current?.superseded_at ?? Date.now(),
+    r2_key: null,
+  });
+}
+
 export class IngestVersionWorkflow extends WorkflowEntrypoint<CloudflareEnv, IngestParams> {
   override async run(event: WorkflowEvent<IngestParams>, step: WorkflowStep) {
     const parsed = IngestParamsSchema.safeParse(event.payload);
@@ -130,7 +177,6 @@ export class IngestVersionWorkflow extends WorkflowEntrypoint<CloudflareEnv, Ing
     const { workspaceId, documentId, versionId } = parsed.data;
     const ctx: Ctx = { workspaceId, userId: "" };
     const deps = ingestDeps(this.env);
-    const startedAt = Date.now();
     const tmpPrefix = tmpKey(ctx, documentId, versionId, "");
     const tmp = (name: string) => tmpKey(ctx, documentId, versionId, name);
     const readChunks = async (): Promise<StoredChunk[]> => (await readRequired(tmp("chunks.json"))) as StoredChunk[];
@@ -139,6 +185,8 @@ export class IngestVersionWorkflow extends WorkflowEntrypoint<CloudflareEnv, Ing
 
     let stage: Stage = "load";
     let chunkCount: number | null = null;
+    // True once this version is the document's active one: by this run's activation, or by one that committed before a failure.
+    let activated: boolean;
 
     try {
       stage = "load";
@@ -152,10 +200,10 @@ export class IngestVersionWorkflow extends WorkflowEntrypoint<CloudflareEnv, Ing
         const r2Key = version.r2_key;
         if (!r2Key || !(await getOriginal(r2Key))) throw new NonRetryableError("PARSE_ERROR");
         await setStage(ctx, documentId, versionId, "parsing", 5, { workflow_instance_id: event.instanceId });
-        return { skip: false, mime: document.mime, title: document.title, r2Key };
+        return { skip: false, mime: document.mime, r2Key };
       });
       if (loaded.skip) return { status: "skipped" as const };
-      const { mime, title, r2Key } = loaded;
+      const { mime, r2Key } = loaded;
       const isPdf = mime === PDF_MIME;
 
       stage = "parse";
@@ -212,11 +260,14 @@ export class IngestVersionWorkflow extends WorkflowEntrypoint<CloudflareEnv, Ing
       stage = "chunk";
       const chunked = await step.do("chunk", STEP, async (): Promise<{ chunkCount: number }> => {
         await setStage(ctx, documentId, versionId, "chunking", 45);
+        // The title is the filename, so it is read here and never kept in step state.
+        const document = await getDocument(ctx, documentId);
+        if (!document) throw new NonRetryableError("PARSE_ERROR");
         const pages: ChunkPage[] = [];
         for (let k = 1; k <= batches.length; k += 1) {
           pages.push(...((await readRequired(tmp(`pages-${k}.json`))) as ChunkPage[]));
         }
-        const chunks: StoredChunk[] = chunkBlocks(pages, { title }).map((c) => ({
+        const chunks: StoredChunk[] = chunkBlocks(pages, { title: document.title }).map((c) => ({
           ...c,
           id: `${versionId}-${c.ordinal}`,
         }));
@@ -316,25 +367,32 @@ export class IngestVersionWorkflow extends WorkflowEntrypoint<CloudflareEnv, Ing
       }
 
       stage = "activate";
-      const activation = await step.do("activate", STEP, async (): Promise<{ activated: boolean }> => {
+      // Its own step, so a retry of `activate` never writes "activating" over a version the batch already made ready.
+      await step.do("mark-activating", STEP, async (): Promise<{ marked: boolean }> => {
         await setStage(ctx, documentId, versionId, "activating", 95);
-        return { activated: await activateVersion(ctx, documentId, versionId) };
+        return { marked: true };
       });
+      const activation = await step.do("activate", STEP, async (): Promise<{ activated: boolean }> => ({
+        activated: await activateVersion(ctx, documentId, versionId),
+      }));
       if (!activation.activated) {
-        await step.do("discard", STEP, async () => {
-          await deleteVectors(deps, versionVectorIds(versionId, total));
-          await deleteChunksByVersion(ctx, versionId);
-          await deletePrefix(tmpPrefix);
-          await updateVersion(ctx, versionId, { status: "superseded", superseded_at: Date.now() });
+        await step.do("discard", STEP, async (): Promise<{ discarded: boolean }> => {
+          await discardVersion(ctx, deps, documentId, versionId, total);
           return { discarded: true };
         });
         log("ingest.status", { documentId, versionId, status: "superseded", progress: 95 });
         return { status: "superseded" as const };
       }
-      log("ingest.status", { documentId, versionId, status: "ready", progress: 100 });
+      activated = true;
     } catch (error) {
       const errorCode = codeOf(error, stage);
-      await step.do("fail", STEP, async () => {
+      const outcome = await step.do("fail", STEP, async (): Promise<{ active: boolean }> => {
+        const document = await getDocument(ctx, documentId);
+        if (document?.active_version_id === versionId) {
+          // The activation batch committed before the failure, so this version serves. Nothing is torn down.
+          await updateVersion(ctx, versionId, { status: "ready", progress: 100 });
+          return { active: true };
+        }
         await updateVersion(ctx, versionId, { status: "failed", error_code: errorCode });
         if (chunkCount !== null) {
           await deleteVectors(deps, versionVectorIds(versionId, chunkCount));
@@ -342,26 +400,21 @@ export class IngestVersionWorkflow extends WorkflowEntrypoint<CloudflareEnv, Ing
         await deleteChunksByVersion(ctx, versionId);
         await deletePrefix(tmpPrefix);
         log("ingest.failed", { versionId, errorCode });
-        return { failed: true };
+        return { active: false };
       });
-      return { status: "failed" as const, errorCode };
+      if (!outcome.active) return { status: "failed" as const, errorCode };
+      activated = true;
     }
 
+    if (activated) log("ingest.status", { documentId, versionId, status: "ready", progress: 100 });
+
     // The version is active from here on; a failure below does not change that.
-    await step.do("purge-old", STEP, async (): Promise<{ purged: number }> => {
-      const stale = (await listSupersededToPurge(ctx, documentId)).filter((v) => v.id !== versionId);
-      for (const old of stale) {
-        const rows = await listChunks(ctx, old.id);
-        await deleteVectors(deps, rows.map((r) => r.id));
-        await deleteChunksByVersion(ctx, old.id);
-        await deleteInsight(ctx, old.id);
-        await deletePrefix(versionPrefix(ctx, documentId, old.id));
-        await updateVersion(ctx, old.id, { r2_key: null });
-      }
-      return { purged: stale.length };
-    });
+    // cleanup-tmp runs first, so this version's chunk text is gone even if purge-old exhausts its retries.
     await step.do("cleanup-tmp", STEP, async (): Promise<{ deleted: number }> => ({
       deleted: await deletePrefix(tmpPrefix),
+    }));
+    await step.do("purge-old", STEP, async (): Promise<{ purged: number }> => ({
+      purged: await purgeSuperseded(ctx, deps, documentId, versionId),
     }));
     // Stub until T-13: a pending insight row, created once.
     await step.do("insights", STEP, async (): Promise<{ created: boolean }> => {
@@ -370,7 +423,7 @@ export class IngestVersionWorkflow extends WorkflowEntrypoint<CloudflareEnv, Ing
     });
 
     const finalCount = chunkCount ?? 0;
-    log("ingest.ready", { versionId, chunkCount: finalCount, durationMs: Date.now() - startedAt });
+    log("ingest.ready", { versionId, chunkCount: finalCount, durationMs: Date.now() - event.timestamp.getTime() });
     return { status: "ready" as const, chunkCount: finalCount };
   }
 }

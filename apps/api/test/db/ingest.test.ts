@@ -4,9 +4,15 @@ import { parseDocument } from "@docchat/rag/parse";
 import { FakeMarkdownConverter, FakeOcrProvider } from "@docchat/providers/fakes";
 import { visibilityDelaysMs } from "../../src/lib/backoff";
 import { LOG_FIELDS } from "../../src/lib/log";
-import { setIngestDepsForTests } from "../../src/lib/ingest-deps";
+import { setIngestDepsForTests, type IngestDeps } from "../../src/lib/ingest-deps";
+import { activateVersion } from "../../src/db/repos/versions";
 import { versionPrefix } from "../../src/services/storage";
-import { storeChunkRows, type StoredChunk } from "../../src/workflows/ingest";
+import {
+  discardVersion,
+  purgeSuperseded,
+  storeChunkRows,
+  type StoredChunk,
+} from "../../src/workflows/ingest";
 import type { Ctx } from "../../src/db/types";
 import {
   FakeVectorStore,
@@ -14,6 +20,7 @@ import {
   activeVersionOf,
   chunkRowsOf,
   closeAll,
+  failAfterFirstCall,
   fakeDeps,
   ingestLines,
   makeTextPdf,
@@ -75,6 +82,26 @@ function ctxOf(user: User): Ctx {
 
 async function filesUnder(prefix: string): Promise<string[]> {
   return (await env.FILES.list({ prefix })).objects.map((o) => o.key);
+}
+
+/**
+ * Uploads a replacement whose document is deleted while its visibility check waits, so the run
+ * loses activation and discards itself. Returns both versions once the run has finished.
+ */
+async function discardedReplacement(user: User) {
+  const v1 = await uploadTracked(user, makeTextPdf(PAGES), "a.pdf");
+  await v1.instance.waitForStatus("complete");
+
+  vectors.visible = false;
+  const checksBefore = vectors.getByIdsCalls;
+  const v2 = await uploadTracked(user, makeTextPdf(["Second version about kestrels."]), "a.pdf", {
+    replaceId: v1.documentId,
+  });
+  await waitUntil(async () => vectors.getByIdsCalls > checksBefore, "v2 visibility check");
+  await env.DB.prepare("UPDATE documents SET state = 'deleting' WHERE id = ?").bind(v1.documentId).run();
+  vectors.visible = true;
+  await v2.instance.waitForStatus("complete");
+  return { v1, v2 };
 }
 
 describe("makeTextPdf", () => {
@@ -212,6 +239,11 @@ describe("IngestVersionWorkflow", { timeout: 60_000 }, () => {
 
     expect(await versionState(up.versionId)).toMatchObject({ status: "failed", error_code: "INDEX_TIMEOUT" });
     expect(await activeVersionOf(up.documentId)).toBeNull();
+    // The vectors were written before the check failed, so the cleanup must remove them.
+    expect(vectors.upsertCalls).toBeGreaterThan(0);
+    expect(vectors.idsOf(up.versionId)).toEqual([]);
+    expect(await chunkRowsOf(up.versionId)).toEqual([]);
+    expect(await filesUnder(versionPrefix(ctxOf(user), up.documentId, up.versionId) + "tmp/")).toEqual([]);
 
     const delays = visibilityDelaysMs();
     expect(delays.reduce((sum, d) => sum + d, 0)).toBeLessThanOrEqual(10 * 60 * 1000);
@@ -249,23 +281,15 @@ describe("IngestVersionWorkflow", { timeout: 60_000 }, () => {
 
   it("discards a version whose document was deleted before activation", async () => {
     const user = await newUser();
-    const v1 = await uploadTracked(user, makeTextPdf(PAGES), "a.pdf");
-    await v1.instance.waitForStatus("complete");
+    const { v1, v2 } = await discardedReplacement(user);
 
-    vectors.visible = false;
-    const checksBefore = vectors.getByIdsCalls;
-    const v2 = await uploadTracked(user, makeTextPdf(["Second version about kestrels."]), "a.pdf", {
-      replaceId: v1.documentId,
-    });
-    await waitUntil(async () => vectors.getByIdsCalls > checksBefore, "v2 visibility check");
-    await env.DB.prepare("UPDATE documents SET state = 'deleting' WHERE id = ?").bind(v1.documentId).run();
-    vectors.visible = true;
-    await v2.instance.waitForStatus("complete");
-
-    expect((await versionState(v2.versionId)).status).toBe("superseded");
+    const after = await versionState(v2.versionId);
+    expect(after).toMatchObject({ status: "superseded", r2_key: null });
     expect(await activeVersionOf(v1.documentId)).toBe(v1.versionId);
     expect(vectors.idsOf(v2.versionId)).toEqual([]);
     expect(await chunkRowsOf(v2.versionId)).toEqual([]);
+    // The original and the tmp files go with the discard, not only the rows.
+    expect(await filesUnder(versionPrefix(ctxOf(user), v1.documentId, v2.versionId))).toEqual([]);
   });
 
   it("parses a 60-page PDF in three bounded steps and cleans up its temporary files", async () => {
@@ -309,5 +333,168 @@ describe("IngestVersionWorkflow", { timeout: 60_000 }, () => {
     expect(raw).not.toContain("secret-ledger");
     expect(raw).not.toContain("Notes about");
     expect(raw).not.toContain("other-ledger");
+  });
+
+  it("keeps the filename and the title out of every step result", async () => {
+    const user = await newUser();
+    const up = await uploadTracked(user, makeTextPdf(PAGES), "ledger-quarry-2026.pdf");
+    await up.instance.waitForStatus("complete");
+
+    const names = [
+      "load",
+      "parse-1",
+      "chunk",
+      "embed-0",
+      "insert-chunks",
+      "upsert-0",
+      "visibility-sample",
+      "check-visible-0",
+      "mark-activating",
+      "activate",
+      "cleanup-tmp",
+      "purge-old",
+      "insights",
+    ];
+    for (const name of names) {
+      const text = JSON.stringify(await up.instance.waitForStepResult({ name }));
+      expect(text, name).not.toContain("ledger");
+    }
+  });
+
+  it("reaches ready when every external call fails once after doing its work", async () => {
+    const user = await newUser();
+    const base = fakeDeps(embedder, vectors)();
+    const deps: IngestDeps = {
+      parse: base.parse,
+      embedder: {
+        model: embedder.model,
+        embed: failAfterFirstCall((texts: string[]) => embedder.embed(texts), "embed response lost"),
+      },
+      vectors: {
+        upsert: failAfterFirstCall(vectors.upsert.bind(vectors), "upsert response lost"),
+        getByIds: failAfterFirstCall(vectors.getByIds.bind(vectors), "getByIds response lost"),
+        countVersion: failAfterFirstCall(vectors.countVersion.bind(vectors), "countVersion response lost"),
+        deleteByIds: vectors.deleteByIds.bind(vectors),
+      },
+    };
+    setIngestDepsForTests(() => deps);
+    const up = await uploadTracked(user, makeTextPdf(PAGES), "a.pdf", { noRetryDelays: true });
+    await up.instance.waitForStatus("complete");
+
+    // Each wrapped call ran twice: once with its work done and its response lost, then again.
+    expect(embedder.calls).toBeGreaterThanOrEqual(2);
+    expect(vectors.getByIdsCalls).toBeGreaterThanOrEqual(2);
+    expect(vectors.upsertCalls).toBeGreaterThanOrEqual(2);
+
+    expect(await activeVersionOf(up.documentId)).toBe(up.versionId);
+    expect(await versionState(up.versionId)).toMatchObject({ status: "ready", progress: 100 });
+    const chunks = await chunkRowsOf(up.versionId);
+    const n = chunks.length;
+    expect(n).toBeGreaterThan(0);
+    expect((await versionState(up.versionId)).chunk_count).toBe(n);
+    const fts = await rows<{ n: number }>(
+      "SELECT count(*) AS n FROM chunks_fts WHERE rowid IN (SELECT rowid FROM chunks WHERE version_id = ?)",
+      up.versionId,
+    );
+    expect(fts[0]?.n).toBe(n);
+
+    const expectedIds = Array.from({ length: n }, (_, i) => `${up.versionId}-${i}`);
+    // The re-upsert reused the same ids: the store holds n vectors, and every id is one of the n.
+    expect(vectors.vectors.size).toBe(n);
+    expect([...vectors.vectors.keys()].sort()).toEqual([...expectedIds].sort());
+    expect(new Set(vectors.upsertedIds)).toEqual(new Set(expectedIds));
+    expect(vectors.upsertedIds.length).toBeGreaterThan(n);
+    for (const value of vectors.vectors.values()) expect(value.namespace).toBe(user.workspaceId);
+
+    expect(await filesUnder(versionPrefix(ctxOf(user), up.documentId, up.versionId) + "tmp/")).toEqual([]);
+  });
+
+  it("re-running activation on an active version changes no statuses and no active pointer", async () => {
+    const user = await newUser();
+    const v1 = await uploadTracked(user, makeTextPdf(PAGES), "a.pdf");
+    await v1.instance.waitForStatus("complete");
+    const v2 = await uploadTracked(user, makeTextPdf(["Second version about kestrels."]), "a.pdf", {
+      replaceId: v1.documentId,
+    });
+    await v2.instance.waitForStatus("complete");
+
+    expect(await activateVersion(ctxOf(user), v1.documentId, v2.versionId)).toBe(true);
+    expect(await activeVersionOf(v1.documentId)).toBe(v2.versionId);
+    expect((await versionState(v2.versionId)).status).toBe("ready");
+    expect((await versionState(v1.versionId)).status).toBe("superseded");
+  });
+
+  it("re-running the purge after a swap deletes nothing and leaves the new version intact", async () => {
+    const user = await newUser();
+    const v1 = await uploadTracked(user, makeTextPdf(PAGES), "a.pdf");
+    await v1.instance.waitForStatus("complete");
+    const v2 = await uploadTracked(user, makeTextPdf(["Second version about kestrels."]), "a.pdf", {
+      replaceId: v1.documentId,
+    });
+    await v2.instance.waitForStatus("complete");
+
+    const chunksBefore = await chunkRowsOf(v2.versionId);
+    const vectorIdsBefore = vectors.idsOf(v2.versionId).sort();
+    const originalKey = (await versionState(v2.versionId)).r2_key;
+    expect(chunksBefore.length).toBeGreaterThan(0);
+    expect(originalKey).not.toBeNull();
+
+    const deps = fakeDeps(embedder, vectors)();
+    expect(await purgeSuperseded(ctxOf(user), deps, v1.documentId, v2.versionId)).toBe(0);
+
+    expect(await chunkRowsOf(v2.versionId)).toEqual(chunksBefore);
+    expect(vectors.idsOf(v2.versionId).sort()).toEqual(vectorIdsBefore);
+    expect(await env.FILES.head(originalKey!)).not.toBeNull();
+    expect(await activeVersionOf(v1.documentId)).toBe(v2.versionId);
+  });
+
+  it("re-running the discard of a stale version is a no-op", async () => {
+    const user = await newUser();
+    const { v1, v2 } = await discardedReplacement(user);
+    const ctx = ctxOf(user);
+    const chunkCount = (await versionState(v2.versionId)).chunk_count ?? 0;
+    expect(chunkCount).toBeGreaterThan(0);
+    const supersededAt = await rows("SELECT superseded_at FROM document_versions WHERE id = ?", v2.versionId);
+    const deps = fakeDeps(embedder, vectors)();
+
+    await discardVersion(ctx, deps, v1.documentId, v2.versionId, chunkCount);
+    await discardVersion(ctx, deps, v1.documentId, v2.versionId, chunkCount);
+
+    expect(await versionState(v2.versionId)).toMatchObject({ status: "superseded", r2_key: null });
+    expect(await chunkRowsOf(v2.versionId)).toEqual([]);
+    expect(vectors.idsOf(v2.versionId)).toEqual([]);
+    expect(await filesUnder(versionPrefix(ctx, v1.documentId, v2.versionId))).toEqual([]);
+    expect(await rows("SELECT superseded_at FROM document_versions WHERE id = ?", v2.versionId)).toEqual(supersededAt);
+    expect(await activeVersionOf(v1.documentId)).toBe(v1.versionId);
+  });
+
+  it("keeps an activated version serving when its activate step fails on every attempt", async () => {
+    const user = await newUser();
+    const v1 = await uploadTracked(user, makeTextPdf(PAGES), "a.pdf");
+    await v1.instance.waitForStatus("complete");
+
+    vectors.visible = false;
+    const checksBefore = vectors.getByIdsCalls;
+    const v2 = await uploadTracked(user, makeTextPdf(["Replacement that activates before its step fails."]), "a.pdf", {
+      replaceId: v1.documentId,
+      noRetryDelays: true,
+    });
+    await waitUntil(async () => vectors.getByIdsCalls > checksBefore, "v2 visibility check");
+    // The activate step now throws on every attempt without running its body. The batch it
+    // would have run is committed here instead, as if the response to it was lost.
+    await v2.instance.modify(async (m) => {
+      await m.mockStepError({ name: "activate" }, new Error("activate unavailable"));
+    });
+    expect(await activateVersion(ctxOf(user), v1.documentId, v2.versionId)).toBe(true);
+    vectors.visible = true;
+    await v2.instance.waitForStatus("complete");
+
+    expect(await activeVersionOf(v1.documentId)).toBe(v2.versionId);
+    expect(await versionState(v2.versionId)).toMatchObject({ status: "ready", progress: 100, error_code: null });
+    const chunks = await chunkRowsOf(v2.versionId);
+    expect(chunks.length).toBeGreaterThan(0);
+    expect(vectors.idsOf(v2.versionId).sort()).toEqual(chunks.map((c) => c.id).sort());
+    expect(await versionState(v1.versionId)).toMatchObject({ status: "superseded", r2_key: null });
+    expect(await chunkRowsOf(v1.versionId)).toEqual([]);
   });
 });

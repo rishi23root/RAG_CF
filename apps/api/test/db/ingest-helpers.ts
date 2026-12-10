@@ -168,6 +168,8 @@ export class FakeVectorStore implements VectorStore {
   readonly vectors = new Map<string, { namespace: string; values: number[]; metadata: ChunkVectorMetadata }>();
   /** Every metadata object ever sent to upsert, in order. */
   readonly upserted: ChunkVectorMetadata[] = [];
+  /** Every id ever sent to upsert, in call order. A repeated id is a re-upsert, not a new chunk. */
+  readonly upsertedIds: string[] = [];
   upsertCalls = 0;
   /** Every getByIds call: one per visibility check step that runs. */
   getByIdsCalls = 0;
@@ -183,6 +185,7 @@ export class FakeVectorStore implements VectorStore {
     for (const v of vectors) {
       this.vectors.set(v.id, { namespace, values: v.values, metadata: v.metadata });
       this.upserted.push(v.metadata);
+      this.upsertedIds.push(v.id);
     }
     return `mutation-${this.upsertCalls}`;
   }
@@ -226,6 +229,23 @@ export function fakeDeps(embedder: TestEmbedder, vectors: FakeVectorStore): () =
     embedder,
     vectors,
   });
+}
+
+/**
+ * Wraps a call so its first invocation does the real work and then throws, as if the response
+ * was lost. Later invocations run normally. Each wrapped function gets its own count.
+ */
+export function failAfterFirstCall<A extends unknown[], R>(
+  call: (...args: A) => Promise<R>,
+  message: string,
+): (...args: A) => Promise<R> {
+  let calls = 0;
+  return async (...args: A): Promise<R> => {
+    calls += 1;
+    const result = await call(...args);
+    if (calls === 1) throw new Error(message);
+    return result;
+  };
 }
 
 function pdfString(text: string): string {

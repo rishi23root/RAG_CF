@@ -43,6 +43,13 @@ describe("useLocalFakes", () => {
 });
 
 describe("appDeps", () => {
+  it("the committed config does not set the local switch, so the real providers are used", () => {
+    // The test env is built from the root wrangler.jsonc. Local fakes must never be switched on there.
+    const committed: Record<string, unknown> = { ...env };
+    expect(committed[LOCAL_FAKES_VAR]).toBeUndefined();
+    expect(appDeps(env).local).toBe(false);
+  });
+
   it("uses the real providers when the env is deployed-like, even with the switch set", () => {
     const deployed = { ...env, APP_URL: DEPLOYED, [LOCAL_FAKES_VAR]: "1" } as unknown as typeof env;
     const deps = appDeps(deployed);
