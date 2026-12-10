@@ -2,13 +2,14 @@ import { assignCaptions, blockMarkdown } from "./markdown";
 import {
   ANCHOR_TOL,
   buildLines,
-  dropPageFurniture,
+  dropPageNumbers,
+  findRunningLines,
   median,
   unionBox,
   type Line,
   type PageLines,
 } from "./lines";
-import { splitUnits, type TableDraft, type Unit } from "./tables";
+import { dropRunningLines, splitUnits, type TableDraft, type Unit } from "./tables";
 import type { Block, ParsedPage, RawPage } from "./types";
 
 /** A heading candidate passes the size test at this multiple of the body size. */
@@ -255,7 +256,10 @@ export function buildLayout(pages: RawPage[]): ParsedPage[] {
     return { page: page.page, height: page.height, scanned: false, body: built.body, lines: built.lines };
   });
 
-  const kept = dropPageFurniture(layouts);
+  const running = findRunningLines(layouts);
+  const kept = dropPageNumbers(layouts).map((layout) =>
+    layout.scanned ? layout : { ...layout, lines: dropRunningLines(layout.lines, running) },
+  );
   const drafts = kept.map((layout) =>
     layout.scanned ? [] : draftPage(splitUnits(layout.lines), layout.body),
   );

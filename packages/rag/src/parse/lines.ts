@@ -189,50 +189,30 @@ function isEdgePageNumber(line: Line, height: number): boolean {
 }
 
 /**
- * A running line that is a table row is kept, as a table header repeated on every page is.
- * It is one when every cell of the multi line directly before or after it sits under one of
- * its own cells. A page header that only shares some columns of the table below it is not:
- * that table's rows have cells it has none for. Neighbours are read from the page's lines
- * before step 2.
+ * Step 2a: the running lines of every page: the same text in the same height band on more than
+ * half of the non-scanned pages (and on at least 2). Whether one is kept as a repeated table
+ * header is decided after the page's tables are found (`dropRunningLines` in tables.ts).
  */
-function isTableRow(lines: Line[], index: number): boolean {
-  const line = lines[index];
-  if (!line || !isMulti(line)) {
-    return false;
-  }
-  const xs = line.segments.map((segment) => segment.x);
-  return [lines[index - 1], lines[index + 1]].some(
-    (neighbour) =>
-      neighbour !== undefined && isMulti(neighbour) && countAligned(neighbour, xs) === neighbour.segments.length,
-  );
-}
-
-/** Step 2: drops running headers and footers (on most pages) and edge page numbers. */
-export function dropPageFurniture(pages: PageLines[]): PageLines[] {
+export function findRunningLines(pages: PageLines[]): Set<Line> {
   const textPages = pages.filter((page) => !page.scanned);
+  if (textPages.length < 2) {
+    return new Set();
+  }
   const counts = new Map<string, number>();
-  if (textPages.length >= 2) {
-    for (const page of textPages) {
-      for (const key of new Set(page.lines.map(lineKey))) {
-        counts.set(key, (counts.get(key) ?? 0) + 1);
-      }
+  for (const page of textPages) {
+    for (const key of new Set(page.lines.map(lineKey))) {
+      counts.set(key, (counts.get(key) ?? 0) + 1);
     }
   }
-  const running = new Set(
+  const keys = new Set(
     [...counts].filter(([, count]) => count > textPages.length * RUNNING_SHARE).map(([key]) => key),
   );
+  return new Set(textPages.flatMap((page) => page.lines.filter((line) => keys.has(lineKey(line)))));
+}
 
-  return pages.map((page) => {
-    if (page.scanned) {
-      return page;
-    }
-    return {
-      ...page,
-      lines: page.lines.filter(
-        (line, index) =>
-          !isEdgePageNumber(line, page.height) &&
-          (!running.has(lineKey(line)) || isTableRow(page.lines, index)),
-      ),
-    };
-  });
+/** Step 2a: drops page-number lines in the top or bottom margin. */
+export function dropPageNumbers(pages: PageLines[]): PageLines[] {
+  return pages.map((page) =>
+    page.scanned ? page : { ...page, lines: page.lines.filter((line) => !isEdgePageNumber(line, page.height)) },
+  );
 }
