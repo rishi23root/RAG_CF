@@ -593,6 +593,15 @@ describe("POST /api/chat/:id/messages, requests", () => {
 
 const SHIPPING = "Shipping times apply to all orders within the continental region.";
 
+/** The number the answer prompt gives the source whose text starts with `start`. */
+function sourceNumber(request: ChatRequest, start: string): number {
+  const user = request.messages.find((m) => m.role === "user")?.content ?? "";
+  for (const match of user.matchAll(/^\[(\d+)\] \(.*?\) (.*)$/gm)) {
+    if (match[2]?.startsWith(start)) return Number(match[1]);
+  }
+  throw new Error(`no prompt source starts with ${start}`);
+}
+
 describe("POST /api/chat/:id/messages, verified citations", () => {
   it("drops a marker that points at no source from a non-factual sentence, and still answers", async () => {
     const acc = await account();
@@ -613,8 +622,13 @@ describe("POST /api/chat/:id/messages, verified citations", () => {
 
   it("a partial answer renumbers citations by first use and reports the failed sentence", async () => {
     const acc = await account();
-    const reply = `${SHIPPING} [2] ${ANSWER_SENTENCE} [1] Quantum flux capacitors are refundable entirely. [1]`;
-    useScene(acc, { chat: new ScriptedChat("test-chat", alwaysSay(reply)) });
+    // Ranking decides the source numbers, so the reply cites whatever numbers this prompt gives the two passages.
+    const reply = (_call: number, request: ChatRequest): string => {
+      const shipping = sourceNumber(request, SHIPPING);
+      const refund = sourceNumber(request, ANSWER_SENTENCE);
+      return `${SHIPPING} [${shipping}] ${ANSWER_SENTENCE} [${refund}] Quantum flux capacitors are refundable entirely. [${refund}]`;
+    };
+    useScene(acc, { chat: new ScriptedChat("test-chat", reply) });
     const stream = await readStream(acc, QUESTION);
 
     expect(scene.chat.streamRequests).toHaveLength(1);
