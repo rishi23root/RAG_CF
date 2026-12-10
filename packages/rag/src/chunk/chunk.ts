@@ -92,7 +92,7 @@ function tableParts(block: TableBlock, headingPath: string): Raw[] {
   };
 
   const whole = render(block.caption, 0, data.length);
-  if (tokens(whole) <= MAX) return [{ ...base, text: whole }];
+  if (tokens(whole) <= MAX || data.length === 0) return [{ ...base, text: whole }];
 
   const note = (from: number, to: number): string =>
     `${block.caption} (rows ${from + 1}-${to} of ${data.length})`;
@@ -164,12 +164,10 @@ export function chunkBlocks(pages: ChunkPage[], options: { title: string }): Chu
   }
 
   function add(unit: Unit): void {
-    if (hasBody() && tokens(join([...buffer, unit])) > MAX) {
-      flushSize();
-      while (overlapCount > 0 && tokens(join([...buffer, unit])) > MAX) {
-        buffer.shift();
-        overlapCount -= 1;
-      }
+    if (hasBody() && tokens(join([...buffer, unit])) > MAX) flushSize();
+    while (overlapCount > 0 && tokens(join([...buffer, unit])) > MAX) {
+      buffer.shift();
+      overlapCount -= 1;
     }
     buffer.push(unit);
     if (!unit.isHeading && tokens(join(buffer)) >= TARGET) flushSize();

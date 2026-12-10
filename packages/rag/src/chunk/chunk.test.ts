@@ -52,6 +52,23 @@ describe("chunkBlocks: sizes", () => {
     expect(chunks.length).toBeGreaterThan(1);
     for (const c of chunks) expect(tokens(c.text)).toBeLessThanOrEqual(MAX);
   });
+
+  it("keeps overlap plus a carried heading under 700 tokens", () => {
+    const sentence = (i: number): string => `S${i} ${"fact ".repeat(45)}end. `;
+    const body = Array.from({ length: 8 }, (_, i) => sentence(i + 1)).join("");
+    const chunks = chunkBlocks(
+      [
+        page(1, [
+          para(body),
+          heading(3, "Sub heading here"),
+          para(`A${" word".repeat(462)}.`),
+        ]),
+      ],
+      { title: "Guide" },
+    );
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) expect(c.tokenCount).toBeLessThanOrEqual(MAX);
+  });
 });
 
 describe("chunkBlocks: overlap", () => {
@@ -192,6 +209,17 @@ describe("chunkBlocks: tables", () => {
     const tableChunks = chunks.filter((c) => c.kind === "table");
     expect(tableChunks).toHaveLength(1);
     expect(tableChunks[0]!.text).not.toContain("paragraph text");
+  });
+
+  it("keeps a header-only table wider than 700 tokens as one chunk", () => {
+    const header = Array.from({ length: 300 }, (_, i) => `Column ${i}`);
+    const chunks = chunkBlocks([page(1, [table([header], "Table: Wide (page 1)")])], {
+      title: "Guide",
+    });
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]!.kind).toBe("table");
+    expect(chunks[0]!.text.startsWith("Table: Wide (page 1)\n\n| Column 0 |")).toBe(true);
+    expect(chunks[0]!.text).toContain("Column 299");
   });
 
   it("emits nothing for a table with no rows", () => {
