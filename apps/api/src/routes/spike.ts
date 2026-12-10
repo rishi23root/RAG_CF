@@ -7,7 +7,7 @@ export const spikeRouter = Router();
 export const SPIKE_KEY = "spike/probe.txt";
 export const SPIKE_BODY = "docchat workflow spike probe";
 
-const BINDINGS = { ingest: "INGEST_WF", delete: "DELETE_WF", sync: "SYNC_WF" } as const;
+const BINDINGS = { delete: "DELETE_WF", sync: "SYNC_WF" } as const;
 type Kind = keyof typeof BINDINGS;
 const isKind = (value: string | undefined): value is Kind => value !== undefined && value in BINDINGS;
 

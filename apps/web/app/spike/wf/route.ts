@@ -1,7 +1,7 @@
 import { getCloudflareContext } from "@opennextjs/cloudflare";
 
 // Throwaway ADR-009 spike route (T-02A): start a Workflow from a Next.js route handler.
-const BINDINGS = { ingest: "INGEST_WF", delete: "DELETE_WF", sync: "SYNC_WF" } as const;
+const BINDINGS = { delete: "DELETE_WF", sync: "SYNC_WF" } as const;
 const SPIKE_KEY = "spike/probe.txt";
 const SPIKE_BODY = "docchat workflow spike probe";
 
