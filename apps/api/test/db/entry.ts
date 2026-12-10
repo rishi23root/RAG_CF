@@ -2,4 +2,7 @@
 export { IngestVersionWorkflow } from "../../src/workflows/ingest";
 export { DeleteDocumentWorkflow } from "../../src/workflows/delete";
 export { SyncSourceWorkflow } from "../../src/workflows/sync";
-export default { fetch: () => new Response(null, { status: 404 }) };
+import { createApp } from "../../src/app";
+import { toFetchHandler } from "../../src/lib/node-bridge";
+
+export default { fetch: toFetchHandler(createApp()) };
