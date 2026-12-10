@@ -11,12 +11,12 @@ export interface Chunk {
   pageStart: number;
   pageEnd: number;
   contextPrefix: string;
-  description?: string;
   tokenCount: number;
 }
 
 type TableBlock = Extract<Block, { type: "table" }>;
 type Raw = Omit<Chunk, "ordinal" | "contextPrefix" | "tokenCount">;
+type StackEntry = { level: number; text: string };
 
 /** One piece of text in the buffer: a sentence, a split piece of one, or a heading. */
 interface Unit {
@@ -24,7 +24,7 @@ interface Unit {
   page: number;
   sep: string;
   isHeading: boolean;
-  level: number;
+  entry?: StackEntry;
   headingPath: string;
   ocr: boolean;
 }
@@ -47,9 +47,13 @@ function splitLong(s: string): string[] {
   let current = "";
   for (const word of s.match(/\S+\s*|\s+/g) ?? []) {
     if (word.length > size) {
-      if (current) pieces.push(current);
-      current = "";
-      for (let i = 0; i < word.length; i += size) pieces.push(word.slice(i, i + size));
+      for (const ch of word) {
+        if (current.length + ch.length > size) {
+          pieces.push(current);
+          current = "";
+        }
+        current += ch;
+      }
       continue;
     }
     if (current.length + word.length > size) {
@@ -88,7 +92,6 @@ function tableParts(block: TableBlock, headingPath: string): Raw[] {
     headingPath,
     pageStart: block.page_start,
     pageEnd: block.page_end,
-    description,
   };
 
   const whole = render(block.caption, 0, data.length);
@@ -114,7 +117,7 @@ function tableParts(block: TableBlock, headingPath: string): Raw[] {
  */
 export function chunkBlocks(pages: ChunkPage[], options: { title: string }): Chunk[] {
   const raw: Raw[] = [];
-  let stack: { level: number; text: string }[] = [];
+  let stack: StackEntry[] = [];
   let buffer: Unit[] = [];
   let overlapCount = 0;
 
@@ -138,11 +141,13 @@ export function chunkBlocks(pages: ChunkPage[], options: { title: string }): Chu
   /** Size flush: the trailing headings move to the next chunk, and the chunk's tail becomes overlap. */
   function flushSize(): void {
     const headings: Unit[] = [];
-    let last = buffer.at(-1);
-    while (buffer.length > overlapCount && last?.isHeading) {
-      headings.unshift(last);
-      buffer.pop();
-      last = buffer.at(-1);
+    if (hasBody()) {
+      let last = buffer.at(-1);
+      while (buffer.length > overlapCount && last?.isHeading) {
+        headings.unshift(last);
+        buffer.pop();
+        last = buffer.at(-1);
+      }
     }
     const overlap = overlapOf(buffer);
     emit(buffer, overlapCount);
@@ -150,21 +155,24 @@ export function chunkBlocks(pages: ChunkPage[], options: { title: string }): Chu
     overlapCount = overlap.length;
   }
 
-  /** A boundary: emit the buffer, then clear it. `next` is the level of the incoming heading, a table, or the end. */
-  function closeBuffer(next: number | "table" | "end"): void {
-    const last = buffer.slice(overlapCount).at(-1);
+  /**
+   * A boundary: emit the buffer, then clear it. A run of headings with no body is dropped only when
+   * it is not the end and each heading is still on the stack, so its text lives on in a headingPath.
+   */
+  function closeBuffer(atEnd: boolean): void {
+    const fresh = buffer.slice(overlapCount);
     if (hasBody()) {
       emit(buffer, overlapCount);
-    } else if (last) {
-      const drop = next === "table" || (typeof next === "number" && next > last.level);
-      if (!drop) emit(buffer.slice(overlapCount), 0);
+    } else if (fresh.length > 0) {
+      const kept = fresh.every((u) => u.entry !== undefined && stack.includes(u.entry));
+      if (atEnd || !kept) emit(fresh, 0);
     }
     buffer = [];
     overlapCount = 0;
   }
 
   function add(unit: Unit): void {
-    if (hasBody() && tokens(join([...buffer, unit])) > MAX) flushSize();
+    if (buffer.length > overlapCount && tokens(join([...buffer, unit])) > MAX) flushSize();
     while (overlapCount > 0 && tokens(join([...buffer, unit])) > MAX) {
       buffer.shift();
       overlapCount -= 1;
@@ -175,26 +183,27 @@ export function chunkBlocks(pages: ChunkPage[], options: { title: string }): Chu
 
   for (const page of pages) {
     for (const block of page.blocks) {
-      if (block.type === "heading") {
-        stack = [...stack.filter((h) => h.level < block.level), { level: block.level, text: block.text }];
+      if (block.type === "table") {
+        closeBuffer(false);
+        raw.push(...tableParts(block, currentPath()));
+      } else if (block.type === "heading" && tokens(block.text) <= OVERLAP) {
+        const entry: StackEntry = { level: block.level, text: block.text };
+        stack = [...stack.filter((h) => h.level < block.level), entry];
         const unit: Unit = {
           text: blockMarkdown(block),
           page: page.page,
           sep: "\n\n",
           isHeading: true,
-          level: block.level,
+          entry,
           headingPath: currentPath(),
           ocr: page.scanned,
         };
         if (block.level <= 2) {
-          closeBuffer(block.level);
+          closeBuffer(false);
           buffer.push(unit);
         } else {
           add(unit);
         }
-      } else if (block.type === "table") {
-        closeBuffer("table");
-        raw.push(...tableParts(block, currentPath()));
       } else {
         const pieces = [...sentenceSegmenter.segment(block.text)]
           .map((s) => s.segment)
@@ -206,7 +215,6 @@ export function chunkBlocks(pages: ChunkPage[], options: { title: string }): Chu
             page: page.page,
             sep: i === 0 ? "\n\n" : "",
             isHeading: false,
-            level: 0,
             headingPath: currentPath(),
             ocr: page.scanned,
           }),
@@ -214,7 +222,7 @@ export function chunkBlocks(pages: ChunkPage[], options: { title: string }): Chu
       }
     }
   }
-  closeBuffer("end");
+  closeBuffer(true);
 
   return raw.map((r, ordinal) => {
     const where = `(page ${r.pageStart})`;

@@ -71,6 +71,37 @@ describe("chunkBlocks: sizes", () => {
   });
 });
 
+describe("chunkBlocks: heading budget and text", () => {
+  it("keeps a run of headings under 700 tokens", () => {
+    const headings = Array.from({ length: 200 }, (_, i) => heading(3, `Heading ${i}`));
+    const chunks = chunkBlocks([page(1, [...headings, para("Body text.")])], { title: "Guide" });
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) expect(c.tokenCount).toBeLessThanOrEqual(MAX);
+  });
+
+  it("treats a very long heading as body text", () => {
+    const words = Array.from({ length: 500 }, (_, i) => `term${i}`);
+    const chunks = chunkBlocks([page(1, [heading(2, words.join(" "))])], { title: "Guide" });
+    for (const c of chunks) {
+      expect(c.tokenCount).toBeLessThanOrEqual(MAX);
+      expect(c.headingPath).toBe("");
+      expect(c.contextPrefix).toBe("Guide (page 1)");
+    }
+    const seen = new Set(chunks.flatMap((c) => c.text.split(/\s+/)));
+    for (const w of words) expect(seen.has(w)).toBe(true);
+  });
+
+  it("never splits a surrogate pair in a long word", () => {
+    const chunks = chunkBlocks([page(1, [para(`a${"😀".repeat(3000)}`)])], { title: "Guide" });
+    expect(chunks.length).toBeGreaterThan(1);
+    const lone = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    for (const c of chunks) {
+      expect(lone.test(c.text)).toBe(false);
+      expect(c.tokenCount).toBeLessThanOrEqual(MAX);
+    }
+  });
+});
+
 describe("chunkBlocks: overlap", () => {
   it("overlaps consecutive text chunks by 60 to 120 tokens, starting on a sentence", () => {
     const chunks = chunkBlocks([page(1, [para(sentences(200))])], { title: "Guide" });
@@ -189,7 +220,7 @@ describe("chunkBlocks: tables", () => {
       { title: "Guide" },
     );
     expect(chunks).toHaveLength(1);
-    expect(chunks[0]!.description).toBe("Table 'Fee schedule' columns: Plan, Monthly fee, Setup fee");
+    expect(chunks[0]).not.toHaveProperty("description");
     expect(chunks[0]!.text.split("\n")).toContain(
       "Table 'Fee schedule' columns: Plan, Monthly fee, Setup fee",
     );
@@ -226,6 +257,33 @@ describe("chunkBlocks: tables", () => {
     expect(chunkBlocks([page(1, [table([], "Table: Empty (page 1)")])], { title: "Guide" })).toEqual(
       [],
     );
+  });
+});
+
+describe("chunkBlocks: headings before tables", () => {
+  it("keeps the text of a heading run that a table follows", () => {
+    const chunks = chunkBlocks(
+      [
+        page(1, [
+          heading(2, "Fees"),
+          heading(3, "Total due: 4,200 USD"),
+          heading(3, "Charges"),
+          table(FEE_ROWS.slice(0, 3), "Table: Fee schedule (page 1)"),
+        ]),
+      ],
+      { title: "Guide" },
+    );
+    expect(chunks.some((c) => c.text.includes("4,200"))).toBe(true);
+  });
+
+  it("adds no extra chunk for a heading right before its table", () => {
+    const chunks = chunkBlocks(
+      [page(1, [heading(2, "Fees"), table(FEE_ROWS.slice(0, 3), "Table: Fee schedule (page 1)")])],
+      { title: "Guide" },
+    );
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]!.kind).toBe("table");
+    expect(chunks[0]!.headingPath).toBe("Fees");
   });
 });
 
