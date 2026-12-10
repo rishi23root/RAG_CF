@@ -1,5 +1,6 @@
 import { splitSentences } from "@docchat/shared";
 import {
+  contentStemList,
   contentStems,
   contentWords,
   extractNumbers,
@@ -26,10 +27,20 @@ export interface SentenceCheck {
 export interface VerifyResult {
   /** One per splitSentences(answer) entry, same order. */
   sentences: SentenceCheck[];
-  /** Indexes of factual sentences with at least one problem. */
+  /**
+   * Indexes of sentences with at least one problem: every factual sentence that fails, and every
+   * non-factual sentence whose number or quote does not match its sources.
+   */
   failed: number[];
+  /** True when any sentence (factual or not) has a "number" problem. */
   numberMismatch: boolean;
   verdict: "answered" | "partial" | "regenerate";
+  /**
+   * Distinct source ids (ids present in `sources`) cited by factual sentences with no problems,
+   * in order of first appearance. A failed sentence's ids are left out unless a passing sentence
+   * also cites them. This is the list of citations that survive verification.
+   */
+  kept: number[];
 }
 
 const MARKER_SOURCE = String.raw`\[\d+(?:[ \t]*,[ \t]*\d+)*\]`;
@@ -80,41 +91,57 @@ function isNonFactual(sentence: string, line: LineInfo): boolean {
   return contentWords(plain).length === 0 && extractNumbers(plain).length === 0;
 }
 
-function sentenceProblems(
-  text: string,
-  cited: number[],
-  sourceById: Map<number, VerifySource>,
-): SentenceProblem[] {
+/** Number and quote problems of `plain` against `pool`: every number and quoted span must be in some source of the pool. */
+function groundingProblems(plain: string, pool: VerifySource[]): SentenceProblem[] {
   const problems: SentenceProblem[] = [];
-  const valid: VerifySource[] = [];
-  for (const id of cited) {
-    const source = sourceById.get(id);
-    if (source) valid.push(source);
-  }
-  if (valid.length < cited.length) problems.push("bad_citation");
-  if (valid.length === 0) {
-    problems.push("uncited");
-    return problems;
-  }
-
-  const plain = withoutMarkers(text);
-  const keySets = valid.map((source) => numberKeys(source.text));
+  const keySets = pool.map((source) => numberKeys(source.text));
   const numbersOk = extractNumbers(plain).every((token) =>
     keySets.some((keys) => (token.percent ? keys.has(`${token.key}%`) : keys.has(token.key))),
   );
   if (!numbersOk) problems.push("number");
 
-  const normalisedSources = valid.map((source) => normaliseForQuote(source.text));
+  const normalisedSources = pool.map((source) => normaliseForQuote(source.text));
   const quotesOk = quotedSpans(plain).every((span) => normalisedSources.some((text) => text.includes(span)));
   if (!quotesOk) problems.push("quote");
+  return problems;
+}
 
-  const words = [...contentStems(plain)];
-  if (words.length > 0) {
-    const supported = new Set<string>();
-    for (const source of valid) for (const s of contentStems(source.text)) supported.add(s);
-    const matched = words.filter((word) => supported.has(word)).length;
-    if (matched / words.length < MIN_LEXICAL_SHARE) problems.push("lexical");
+/** Share of content-word occurrences (not distinct words) that the cited sources support. */
+function lexicallyUnsupported(plain: string, valid: VerifySource[]): boolean {
+  const tokens = contentStemList(plain);
+  if (tokens.length === 0) return false;
+  const supported = new Set<string>();
+  for (const source of valid) for (const s of contentStems(source.text)) supported.add(s);
+  const matched = tokens.filter((token) => supported.has(token)).length;
+  return matched / tokens.length < MIN_LEXICAL_SHARE;
+}
+
+function sentenceProblems(
+  text: string,
+  cited: number[],
+  sourceById: Map<number, VerifySource>,
+  sources: VerifySource[],
+  factual: boolean,
+): SentenceProblem[] {
+  const valid: VerifySource[] = [];
+  for (const id of cited) {
+    const source = sourceById.get(id);
+    if (source) valid.push(source);
   }
+  const plain = withoutMarkers(text);
+
+  // Non-factual sentences need no marker and get no lexical check. Their numbers and quotes are
+  // checked against the cited sources, or against every source when they cite none.
+  if (!factual) return groundingProblems(plain, valid.length > 0 ? valid : sources);
+
+  const problems: SentenceProblem[] = [];
+  if (valid.length < cited.length) problems.push("bad_citation");
+  if (valid.length === 0) {
+    problems.push("uncited");
+    return problems;
+  }
+  problems.push(...groundingProblems(plain, valid));
+  if (lexicallyUnsupported(plain, valid)) problems.push("lexical");
   return problems;
 }
 
@@ -123,23 +150,34 @@ export function verifyAnswer(answer: string, sources: VerifySource[]): VerifyRes
   const sentences: SentenceCheck[] = splitSentences(answer).map((sentence, index) => {
     const cited = citedIds(sentence.text);
     const factual = !isNonFactual(sentence.text, lineAt(answer, sentence.start));
-    const problems = factual ? sentenceProblems(sentence.text, cited, sourceById) : [];
+    const problems = sentenceProblems(sentence.text, cited, sourceById, sources, factual);
     return { index, text: sentence.text, cited, factual, problems };
   });
 
   const factual = sentences.filter((s) => s.factual);
-  const failed = factual.filter((s) => s.problems.length > 0).map((s) => s.index);
-  const numberMismatch = factual.some((s) => s.problems.includes("number"));
+  const failed = sentences.filter((s) => s.problems.length > 0).map((s) => s.index);
+  const failedNonFactual = sentences.filter((s) => !s.factual && s.problems.length > 0).length;
+  const numberMismatch = sentences.some((s) => s.problems.includes("number"));
 
+  const kept: number[] = [];
+  for (const s of sentences) {
+    if (!s.factual || s.problems.length > 0) continue;
+    for (const id of s.cited) {
+      if (sourceById.has(id) && !kept.includes(id)) kept.push(id);
+    }
+  }
+
+  // The share counts the factual sentences and any non-factual sentence that failed.
+  const share = failed.length / (factual.length + failedNonFactual);
   let verdict: VerifyResult["verdict"];
-  if (factual.length === 0 || numberMismatch || failed.length / factual.length > MAX_FAILED_SHARE) {
+  if (factual.length === 0 || numberMismatch || share > MAX_FAILED_SHARE) {
     verdict = "regenerate";
   } else if (failed.length === 0) {
     verdict = "answered";
   } else {
     verdict = "partial";
   }
-  return { sentences, failed, numberMismatch, verdict };
+  return { sentences, failed, numberMismatch, verdict, kept };
 }
 
 // A run of adjacent markers such as [2][2] or [1, 4]; `[ \t]*` spacing is kept inside the run.

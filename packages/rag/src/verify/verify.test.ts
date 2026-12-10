@@ -203,3 +203,100 @@ describe("renumberCitations", () => {
     expect(renumberCitations("X grew [3].", new Set())).toEqual({ text: "X grew.", order: [] });
   });
 });
+
+describe("verifyAnswer: non-factual sentences are grounded too", () => {
+  it("flags a number in a 'not specified' sentence that no source has, and regenerates", () => {
+    const answer =
+      "Fees are 30 days [1]. A cancellation fee of 950 euros applies, but the due date is not specified.";
+    const sources = [src(1, "Fees are 30 days. The cancellation fee is 200 euros.")];
+    const result = verifyAnswer(answer, sources);
+    expect(result.sentences[1]?.factual).toBe(false);
+    expect(result.sentences[1]?.problems).toEqual(["number"]);
+    expect(result.failed).toEqual([1]);
+    expect(result.numberMismatch).toBe(true);
+    expect(result.verdict).toBe("regenerate");
+  });
+
+  it("flags a number in a heading that no source has", () => {
+    const answer = "Fees are 30 days [1].\n\n## Late fee: 950 euros";
+    const result = verifyAnswer(answer, [src(1, "Fees are 30 days.")]);
+    const heading = result.sentences.find((s) => s.text.startsWith("Late fee"));
+    expect(heading?.factual).toBe(false);
+    expect(heading?.problems).toEqual(["number"]);
+    expect(result.numberMismatch).toBe(true);
+    expect(result.verdict).toBe("regenerate");
+  });
+
+  it("still passes a 'not covered' sentence whose number is in the sources", () => {
+    const answer = "Fees are 30 days [1]. The sources do not state a fee of 30 days.";
+    const result = verifyAnswer(answer, [src(1, "Fees are 30 days.")]);
+    expect(result.sentences[1]?.factual).toBe(false);
+    expect(result.sentences[1]?.problems).toEqual([]);
+    expect(result.failed).toEqual([]);
+    expect(result.verdict).toBe("answered");
+  });
+
+  it("flags a quote in a non-factual sentence that no source has", () => {
+    const answer = 'Fees are 30 days [1]. The "late fee" is not specified.';
+    const result = verifyAnswer(answer, [src(1, "Fees are 30 days.")]);
+    expect(result.sentences[1]?.problems).toEqual(["quote"]);
+  });
+
+  it("counts a failed non-factual sentence in the share", () => {
+    // 1 factual passing + 1 non-factual failed: share 1 / 2 = 50 %, so partial, not regenerate.
+    const answer = 'Fees are 30 days [1]. The sources do not say what the "late fee" is.';
+    const result = verifyAnswer(answer, [src(1, "Fees are 30 days.")]);
+    expect(result.failed).toEqual([1]);
+    expect(result.verdict).toBe("partial");
+  });
+});
+
+describe("verifyAnswer: lexical share counts occurrences", () => {
+  it("fails a sentence whose repeated unsupported words outnumber the supported ones", () => {
+    const unsupported = ["zulu", "yankee", "xray", "whiskey", "victor", "uniform"];
+    const repeated = unsupported.map((word) => Array(10).fill(word).join(" ")).join(" ");
+    const answer = `alpha beta gamma delta ${repeated} [1]`;
+    expect(problemsOf(answer, [src(1, "alpha beta gamma delta")], "alpha")).toEqual(["lexical"]);
+  });
+});
+
+describe("verifyAnswer: Unicode normalisation", () => {
+  it("matches a decomposed quote against a composed source", () => {
+    const answer = 'The term "Mañana" applies [1].';
+    expect(problemsOf(answer, [src(1, "The term applies to Mañana.")], "term")).toEqual([]);
+  });
+
+  it("matches a composed quote against a decomposed source", () => {
+    const answer = 'The term "Mañana" applies [1].';
+    expect(problemsOf(answer, [src(1, "The term applies to Mañana.")], "term")).toEqual([]);
+  });
+});
+
+describe("verifyAnswer: kept citations", () => {
+  it("leaves out a non-factual sentence's marker for a source that does not exist", () => {
+    const result = verifyAnswer("Revenue grew 12% [1]. The sources do not say more [9].", [
+      src(1, "Revenue grew 12%."),
+    ]);
+    expect(result.kept).toEqual([1]);
+  });
+
+  it("leaves out the ids of a failed sentence unless a passing sentence also cites them", () => {
+    const sources = [src(1, "Revenue grew 12%."), src(2, "Revenue grew 12 in total.")];
+    const result = verifyAnswer("Revenue grew 12% [1]. Revenue grew 45 [2].", sources);
+    expect(result.failed).toEqual([1]);
+    expect(result.kept).toEqual([1]);
+  });
+
+  it("keeps an id from a failed sentence when a passing sentence also cites it", () => {
+    const sources = [src(1, "Revenue grew 12%.")];
+    const result = verifyAnswer("Revenue grew 12% [1]. Revenue grew 45 [1].", sources);
+    expect(result.failed).toEqual([1]);
+    expect(result.kept).toEqual([1]);
+  });
+
+  it("lists kept ids in order of first appearance", () => {
+    const sources = [src(1, "Revenue grew 12%."), src(3, "Costs were 5.")];
+    const result = verifyAnswer("Costs were 5 [3]. Revenue grew 12% [1].", sources);
+    expect(result.kept).toEqual([3, 1]);
+  });
+});

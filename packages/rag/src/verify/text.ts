@@ -18,7 +18,7 @@ const STOPWORDS = new Set(
 /** Lowercased content words: letter-led tokens of 2+ characters that are not stopwords. */
 export function contentWords(text: string): string[] {
   const words: string[] = [];
-  for (const match of text.toLowerCase().matchAll(/\p{L}[\p{L}\p{N}]*/gu)) {
+  for (const match of text.normalize("NFC").toLowerCase().matchAll(/\p{L}[\p{L}\p{N}]*/gu)) {
     const word = match[0];
     if (word.length >= 2 && !STOPWORDS.has(word)) words.push(word);
   }
@@ -52,6 +52,11 @@ export function contentStems(text: string): Set<string> {
   return new Set(contentWords(text).map(stem));
 }
 
+/** The stem of every content-word occurrence in `text`, in order. */
+export function contentStemList(text: string): string[] {
+  return contentWords(text).map(stem);
+}
+
 // Dashes that act as a minus sign when they are not joined to a preceding digit or letter.
 const DASH_BEFORE_DIGIT = /(?<![\p{L}\p{N}])[‐-―−﹘﹣－-](?=\d)/gu;
 const DATE = /(?<![\p{L}\p{N}])(\d{1,4})([-/.])(\d{1,2})\2(\d{1,4})(?!\p{N})/gu;
@@ -70,7 +75,8 @@ function canonical(digits: string): string {
 }
 
 /** Numbers in `text`, with thousands separators, minus signs, percents and dates normalised. */
-export function extractNumbers(text: string): NumberToken[] {
+export function extractNumbers(raw: string): NumberToken[] {
+  const text = raw.normalize("NFC");
   const tokens: NumberToken[] = [];
   const withoutDates = text.replace(DASH_BEFORE_DIGIT, "-").replace(DATE, (_match, a: string, _sep: string, b: string, c: string) => {
     tokens.push({ key: [a, b, c].map(canonical).join("-"), percent: false, date: true });
@@ -102,6 +108,7 @@ export function numberKeys(text: string): Set<string> {
 /** Lowercase, straight quotes and apostrophes, single spaces. */
 export function normaliseForQuote(text: string): string {
   return text
+    .normalize("NFC")
     .replace(/[‘’]/g, "'")
     .replace(/[“”]/g, '"')
     .toLowerCase()
