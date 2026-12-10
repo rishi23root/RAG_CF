@@ -3,3 +3,6 @@
 BETTER_AUTH_SECRET=
 # Cloudflare's public Turnstile test secret (always passes, works on localhost)
 TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+# Local-only fakes for Workers AI and Vectorize, for `wrangler dev --local` (no Cloudflare account needed).
+# Takes effect only when APP_URL is localhost; ignored in any deployed environment. Set to 1 to enable.
+DOCCHAT_LOCAL_FAKES=

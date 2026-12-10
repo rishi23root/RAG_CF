@@ -1,6 +1,8 @@
 import type { ParseProviders } from "@docchat/rag/parse";
-import { createWorkersAiProviders, type AiBinding, type EmbeddingProvider } from "@docchat/providers";
-import { createVectorizeStore, type VectorStore } from "./vectors";
+import type { EmbeddingProvider } from "@docchat/providers";
+import { appDeps } from "./deps";
+import { log } from "./log";
+import type { VectorStore } from "./vectors";
 
 export interface IngestDeps {
   parse: ParseProviders;
@@ -17,18 +19,11 @@ export function setIngestDepsForTests(factory: ((env: CloudflareEnv) => IngestDe
 
 export function ingestDeps(env: CloudflareEnv): IngestDeps {
   if (override) return override(env);
-  const gatewayId = (env as { AI_GATEWAY_ID?: string }).AI_GATEWAY_ID;
-  const p = createWorkersAiProviders({
-    AI: env.AI as unknown as AiBinding,
-    LLM_MODEL: env.LLM_MODEL,
-    LLM_FALLBACK_MODEL: env.LLM_FALLBACK_MODEL,
-    EMBED_MODEL: env.EMBED_MODEL,
-    RERANK_MODEL: env.RERANK_MODEL,
-    AI_GATEWAY_ID: gatewayId,
-  });
+  const d = appDeps(env);
+  if (d.local) log("deps.local", { status: "local-fakes" });
   return {
-    parse: { ocr: p.ocr, converter: p.converter },
-    embedder: p.embedder,
-    vectors: createVectorizeStore(env.VECTORS),
+    parse: { ocr: d.providers.ocr, converter: d.providers.converter },
+    embedder: d.providers.embedder,
+    vectors: d.vectors,
   };
 }
