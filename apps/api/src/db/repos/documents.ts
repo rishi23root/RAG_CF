@@ -1,0 +1,146 @@
+import { newId } from "../../lib/ids";
+import { deleteScoped, getScoped, insertScoped, listScoped, updateScoped } from "../scoped";
+import type { Ctx, DocumentRow, VersionRow } from "../types";
+
+export async function createDocument(
+  ctx: Ctx,
+  input: { source_id: string; title: string; mime: string; external_id?: string },
+): Promise<DocumentRow | null> {
+  const now = Date.now();
+  const row: DocumentRow = {
+    id: newId(),
+    workspace_id: ctx.workspaceId,
+    source_id: input.source_id,
+    external_id: input.external_id ?? null,
+    title: input.title,
+    mime: input.mime,
+    active_version_id: null,
+    latest_version_no: 0,
+    state: "active",
+    created_at: now,
+    updated_at: now,
+  };
+  const { workspace_id: _workspaceId, ...values } = row;
+  const inserted = await insertScoped(ctx, "documents", values, {
+    table: "sources",
+    id: input.source_id,
+  });
+  return inserted ? row : null;
+}
+
+export function getDocument(ctx: Ctx, id: string): Promise<DocumentRow | null> {
+  return getScoped<DocumentRow>(ctx, "documents", id);
+}
+
+export function listDocuments(ctx: Ctx): Promise<DocumentRow[]> {
+  return listScoped<DocumentRow>(ctx, "documents", {}, "created_at DESC, id DESC");
+}
+
+const DOCUMENT_PATCH = ["title", "state", "latest_version_no"] as const;
+
+export function updateDocument(
+  ctx: Ctx,
+  id: string,
+  patch: Partial<Pick<DocumentRow, (typeof DOCUMENT_PATCH)[number]>>,
+): Promise<boolean> {
+  return updateScoped(ctx, "documents", id, { ...patch, updated_at: Date.now() }, [
+    ...DOCUMENT_PATCH,
+    "updated_at",
+  ]);
+}
+
+export function deleteDocument(ctx: Ctx, id: string): Promise<boolean> {
+  return deleteScoped(ctx, "documents", { id });
+}
+
+export async function createVersion(
+  ctx: Ctx,
+  input: {
+    document_id: string;
+    version_no: number;
+    filename: string;
+    r2_key: string;
+    sha256: string;
+    size_bytes: number;
+    status?: VersionRow["status"];
+  },
+): Promise<VersionRow | null> {
+  const row: VersionRow = {
+    id: newId(),
+    workspace_id: ctx.workspaceId,
+    document_id: input.document_id,
+    version_no: input.version_no,
+    filename: input.filename,
+    r2_key: input.r2_key,
+    sha256: input.sha256,
+    size_bytes: input.size_bytes,
+    page_count: null,
+    status: input.status ?? "queued",
+    progress: 0,
+    pages_done: 0,
+    error_code: null,
+    warnings_json: null,
+    parser: null,
+    parser_version: null,
+    embed_model: null,
+    chunk_count: null,
+    table_count: null,
+    ocr_pages: null,
+    workflow_instance_id: null,
+    vector_mutation_id: null,
+    created_at: Date.now(),
+    activated_at: null,
+    superseded_at: null,
+  };
+  const { workspace_id: _workspaceId, ...values } = row;
+  const inserted = await insertScoped(ctx, "document_versions", values, {
+    table: "documents",
+    id: input.document_id,
+  });
+  return inserted ? row : null;
+}
+
+export function getVersion(ctx: Ctx, id: string): Promise<VersionRow | null> {
+  return getScoped<VersionRow>(ctx, "document_versions", id);
+}
+
+export function listVersions(ctx: Ctx, documentId: string): Promise<VersionRow[]> {
+  return listScoped<VersionRow>(
+    ctx,
+    "document_versions",
+    { document_id: documentId },
+    "version_no DESC",
+  );
+}
+
+const VERSION_PATCH = [
+  "status",
+  "progress",
+  "pages_done",
+  "page_count",
+  "r2_key",
+  "error_code",
+  "warnings_json",
+  "parser",
+  "parser_version",
+  "embed_model",
+  "chunk_count",
+  "table_count",
+  "ocr_pages",
+  "workflow_instance_id",
+  "vector_mutation_id",
+  "activated_at",
+  "superseded_at",
+] as const;
+
+export function updateVersion(
+  ctx: Ctx,
+  id: string,
+  patch: Partial<Pick<VersionRow, (typeof VERSION_PATCH)[number]>>,
+): Promise<boolean> {
+  return updateScoped(ctx, "document_versions", id, patch, VERSION_PATCH);
+}
+
+export function deleteVersion(ctx: Ctx, id: string): Promise<boolean> {
+  return deleteScoped(ctx, "document_versions", { id });
+}
