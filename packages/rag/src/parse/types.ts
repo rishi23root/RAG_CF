@@ -46,4 +46,6 @@ export interface ParsedPage {
   markdown: string;
   blocks: Block[];
   scanned: boolean;
+  /** Set when a scanned page had no readable text. */
+  empty?: boolean;
 }
