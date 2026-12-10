@@ -4,14 +4,28 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiErrorSchema,
   CreateSourceResponseSchema,
+  DeleteSourceResponseSchema,
+  DeletionReceiptSchema,
+  DocumentListResponseSchema,
   SourceListResponseSchema,
+  SourceSchema,
   SyncSourceResponseSchema,
 } from "@docchat/shared";
 import { FakeOcrProvider } from "@docchat/providers/fakes";
 import { setIngestDepsForTests } from "../../src/lib/ingest-deps";
 import { newId } from "../../src/lib/ids";
 import { setImportFetchForTests } from "../../src/lib/ssrf";
-import { chunkRowsOf, FakeVectorStore, makeTextPdf, newUser, rows, TestEmbedder, versionState, type User } from "./ingest-helpers";
+import {
+  chunkRowsOf,
+  FakeVectorStore,
+  makeTextPdf,
+  newUser,
+  rows,
+  TestEmbedder,
+  versionState,
+  waitUntil,
+  type User,
+} from "./ingest-helpers";
 
 const BASE = "http://localhost:8787";
 const UNKNOWN_ULID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
@@ -171,13 +185,16 @@ async function seedDocuments(user: User, count: number): Promise<string[]> {
     .run();
   const now = Date.now();
   const ids = Array.from({ length: count }, () => newId());
-  await env.DB.batch(
-    ids.map((id, i) =>
-      env.DB.prepare(
-        "INSERT INTO documents (id, workspace_id, source_id, external_id, title, mime, latest_version_no, state, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, 'application/pdf', 0, 'active', ?, ?)",
-      ).bind(id, user.workspaceId, user.workspaceId, `Seed ${i}`, now, now),
-    ),
-  );
+  // A count of 0 still makes the Uploads source above; D1 refuses an empty batch.
+  if (ids.length > 0) {
+    await env.DB.batch(
+      ids.map((id, i) =>
+        env.DB.prepare(
+          "INSERT INTO documents (id, workspace_id, source_id, external_id, title, mime, latest_version_no, state, created_at, updated_at) VALUES (?, ?, ?, NULL, ?, 'application/pdf', 0, 'active', ?, ?)",
+        ).bind(id, user.workspaceId, user.workspaceId, `Seed ${i}`, now, now),
+      ),
+    );
+  }
   return ids;
 }
 
@@ -433,5 +450,254 @@ describe("source logs", () => {
     for (const line of lines) {
       for (const text of forbidden) expect(line).not.toContain(text);
     }
+  });
+});
+
+// ---- PATCH and DELETE /api/sources/:id ----
+
+/** A URL source row inserted directly, so no import Workflow runs for it. */
+async function seedUrlSource(user: User, name = "docs"): Promise<string> {
+  const sourceId = newId();
+  await env.DB.prepare(
+    "INSERT INTO sources (id, workspace_id, type, name, config_json, created_at) VALUES (?, ?, 'url', ?, ?, 1)",
+  )
+    .bind(sourceId, user.workspaceId, name, JSON.stringify({ url: "https://docs.example.com/" }))
+    .run();
+  return sourceId;
+}
+
+/** A document of a URL source left in the 'deleting' state, with no Workflow started for it. */
+async function seedDeletingDocument(user: User, sourceId: string): Promise<string> {
+  const documentId = newId();
+  const now = Date.now();
+  await env.DB.prepare(
+    "INSERT INTO documents (id, workspace_id, source_id, external_id, title, mime, latest_version_no, state, created_at, updated_at) VALUES (?, ?, ?, ?, 'Seeded', 'text/html', 0, 'deleting', ?, ?)",
+  )
+    .bind(documentId, user.workspaceId, sourceId, `https://docs.example.com/${documentId}`, now, now)
+    .run();
+  return documentId;
+}
+
+/** A 'running' receipt for a document, as a delete that has begun leaves it. */
+async function seedRunningReceipt(user: User, documentId: string): Promise<string> {
+  const receiptId = newId();
+  await env.DB.prepare(
+    "INSERT INTO deletion_receipts (id, workspace_id, target_type, target_id, status, counts_json, started_at, verified_at) VALUES (?, ?, 'document', ?, 'running', NULL, ?, NULL)",
+  )
+    .bind(receiptId, user.workspaceId, documentId, Date.now())
+    .run();
+  return receiptId;
+}
+
+/** Arms the delete and sync Workflows of this test for the source delete: sleeps are off, so the purge's rounds run at once. */
+async function watchSourceDelete(w: Watch): Promise<WorkflowIntrospector> {
+  const deletes = await introspectWorkflow(env.DELETE_WF);
+  sessions.push(deletes);
+  await deletes.modifyAll(async (m) => {
+    await m.disableSleeps();
+  });
+  await w.sync.modifyAll(async (m) => {
+    await m.disableSleeps();
+  });
+  return deletes;
+}
+
+async function receiptOf(user: User, receiptId: string) {
+  const res = await api(user, "GET", `/receipts/${receiptId}`);
+  expect(res.status).toBe(200);
+  return DeletionReceiptSchema.parse(await res.json());
+}
+
+describe("PATCH /api/sources/:id", () => {
+  it("renames a source and sets autoSync, and answers the updated source", async () => {
+    const user = await newUser();
+    const sourceId = await seedUrlSource(user);
+
+    const res = await api(user, "PATCH", `/sources/${sourceId}`, { name: "Team guide", autoSync: true });
+    expect(res.status).toBe(200);
+    expect(SourceSchema.parse(await res.json())).toMatchObject({
+      id: sourceId,
+      name: "Team guide",
+      autoSync: true,
+      url: "https://docs.example.com/",
+      documentCount: 0,
+    });
+    const [row] = await rows<{ name: string; auto_sync: number }>("SELECT name, auto_sync FROM sources WHERE id = ?", sourceId);
+    expect(row).toMatchObject({ name: "Team guide", auto_sync: 1 });
+  });
+
+  it("refuses an empty change with 400 and changes nothing", async () => {
+    const user = await newUser();
+    const sourceId = await seedUrlSource(user);
+
+    const res = await api(user, "PATCH", `/sources/${sourceId}`, {});
+    expect(res.status).toBe(400);
+    expect(await errorCodeOf(res)).toBe("VALIDATION");
+    const [row] = await rows<{ name: string }>("SELECT name FROM sources WHERE id = ?", sourceId);
+    expect(row?.name).toBe("docs");
+  });
+
+  it("answers 404 for another workspace's source, an unknown id and a malformed id, and changes nothing", async () => {
+    const owner = await newUser();
+    const other = await newUser();
+    const sourceId = await seedUrlSource(owner);
+
+    const foreign = await api(other, "PATCH", `/sources/${sourceId}`, { name: "Hijacked" });
+    expect(foreign.status).toBe(404);
+    expect(await errorCodeOf(foreign)).toBe("NOT_FOUND");
+    expect((await api(other, "PATCH", `/sources/${UNKNOWN_ULID}`, { name: "x" })).status).toBe(404);
+    expect((await api(other, "PATCH", "/sources/not-an-id", { name: "x" })).status).toBe(404);
+    const [row] = await rows<{ name: string }>("SELECT name FROM sources WHERE id = ?", sourceId);
+    expect(row?.name).toBe("docs");
+  });
+});
+
+describe("DELETE /api/sources/:id", () => {
+  it("answers 404 for another workspace's source and for unknown or malformed ids, and changes nothing", async () => {
+    const owner = await newUser();
+    const other = await newUser();
+    const sourceId = await seedUrlSource(owner);
+
+    const cases: [string, string][] = [
+      [`/sources/${sourceId}`, "foreign"],
+      [`/sources/${UNKNOWN_ULID}`, "unknown"],
+      ["/sources/not-an-id", "malformed"],
+    ];
+    for (const [path, label] of cases) {
+      const res = await api(other, "DELETE", path);
+      expect(res.status, label).toBe(404);
+      expect(await errorCodeOf(res), label).toBe("NOT_FOUND");
+    }
+    const [row] = await rows<{ config_json: string }>("SELECT config_json FROM sources WHERE id = ?", sourceId);
+    expect(row?.config_json).not.toContain("deleting");
+  });
+
+  it("refuses to delete the Uploads source with 400 NOT_DELETABLE", async () => {
+    const user = await newUser();
+    // The workspace's Uploads source, with no documents.
+    await seedDocuments(user, 0);
+
+    const res = await api(user, "DELETE", `/sources/${user.workspaceId}`);
+    expect(res.status).toBe(400);
+    expect(await errorCodeOf(res)).toBe("NOT_DELETABLE");
+    const [row] = await rows<{ config_json: string }>("SELECT config_json FROM sources WHERE id = ?", user.workspaceId);
+    expect(row?.config_json).not.toContain("deleting");
+  });
+
+  it("deletes a page source and its document: hidden at once, receipt verified, source row removed", async () => {
+    const user = await newUser();
+    const w = await watchWorkflows();
+    const deletes = await watchSourceDelete(w);
+    const url = uniqueUrl("removed");
+    servePage(url, PAGE_HTML);
+    const sourceId = await importUrl(user, url);
+    await settle(w);
+    const [doc] = await documentsOf(sourceId);
+    expect(doc).toBeDefined();
+
+    const res = await api(user, "DELETE", `/sources/${sourceId}`);
+    expect(res.status).toBe(202);
+    const { receiptIds } = DeleteSourceResponseSchema.parse(await res.json());
+    expect(receiptIds).toHaveLength(1);
+    const [receiptId] = receiptIds;
+    if (!receiptId) throw new Error("no receipt");
+
+    // Hidden at once: the list, sync, PATCH and the document list no longer show it.
+    const list = SourceListResponseSchema.parse(await (await api(user, "GET", "/sources")).json());
+    expect(list.items.map((s) => s.id)).not.toContain(sourceId);
+    expect((await api(user, "POST", `/sources/${sourceId}/sync`)).status).toBe(404);
+    expect((await api(user, "PATCH", `/sources/${sourceId}`, { name: "Renamed" })).status).toBe(404);
+    const documents = DocumentListResponseSchema.parse(await (await api(user, "GET", "/documents")).json());
+    expect(documents.items.map((d) => d.id)).not.toContain(doc?.id);
+
+    // The delete flow removes the document; the purge then removes the source row.
+    for (const instance of await deletes.get()) await instance.waitForStatus("complete");
+    await waitUntil(async () => (await receiptOf(user, receiptId)).status === "verified", `receipt ${receiptId}`);
+    const receipt = await receiptOf(user, receiptId);
+    expect(receipt).toMatchObject({ id: receiptId, targetType: "document", targetId: doc?.id, status: "verified" });
+
+    for (const instance of await w.sync.get()) await instance.waitForStatus("complete");
+    expect(await rows("SELECT id FROM documents WHERE source_id = ?", sourceId)).toHaveLength(0);
+    expect(await rows("SELECT id FROM sources WHERE id = ?", sourceId)).toHaveLength(0);
+
+    // The source is gone for good: a repeat DELETE finds nothing.
+    expect((await api(user, "DELETE", `/sources/${sourceId}`)).status).toBe(404);
+  });
+
+  it("a repeat DELETE of a source being deleted returns the same receipts and starts nothing new", async () => {
+    const user = await newUser();
+    const w = await watchWorkflows();
+    const deletes = await watchSourceDelete(w);
+    // A source whose document is already being deleted, with its receipt running.
+    const sourceId = await seedUrlSource(user);
+    const documentId = await seedDeletingDocument(user, sourceId);
+    const receiptId = await seedRunningReceipt(user, documentId);
+
+    const first = DeleteSourceResponseSchema.parse(await (await api(user, "DELETE", `/sources/${sourceId}`)).json());
+    expect(first.receiptIds).toEqual([receiptId]);
+    const second = await api(user, "DELETE", `/sources/${sourceId}`);
+    expect(second.status).toBe(202);
+    expect(DeleteSourceResponseSchema.parse(await second.json()).receiptIds).toEqual(first.receiptIds);
+
+    // The document still exists, no delete instance was started for it, and the receipt rows did not multiply.
+    expect(await rows("SELECT id FROM documents WHERE id = ?", documentId)).toHaveLength(1);
+    expect(await deletes.get()).toHaveLength(0);
+    expect(await rows("SELECT id FROM deletion_receipts WHERE target_id = ?", documentId)).toHaveLength(1);
+    expect((await api(user, "PATCH", `/sources/${sourceId}`, { name: "Renamed" })).status).toBe(404);
+
+    // Both purges end, each having found the document still present.
+    for (const instance of await w.sync.get()) await instance.waitForStatus("complete");
+    expect(await rows("SELECT id FROM sources WHERE id = ?", sourceId)).toHaveLength(1);
+  });
+});
+
+describe("purge of a source", () => {
+  it("never removes a source that is not marked deleting", async () => {
+    const user = await newUser();
+    const w = await watchWorkflows();
+    const sourceId = await seedUrlSource(user);
+
+    await env.SYNC_WF.create({ id: newId(), params: { workspaceId: user.workspaceId, sourceId, mode: "purge" } });
+    for (const instance of await w.sync.get()) await instance.waitForStatus("complete");
+
+    expect(await rows("SELECT id FROM sources WHERE id = ?", sourceId)).toHaveLength(1);
+    expect((await api(user, "GET", "/sources")).status).toBe(200);
+  });
+
+  it("deletes an active document that a racing sync left in a deleting source, then removes the source", async () => {
+    const user = await newUser();
+    const w = await watchWorkflows();
+    await watchSourceDelete(w);
+    const sourceId = await seedUrlSource(user);
+    await env.DB.prepare("UPDATE sources SET config_json = ? WHERE id = ?")
+      .bind(JSON.stringify({ url: "https://docs.example.com/", deleting: true }), sourceId)
+      .run();
+    // A document a sync made after the delete began: active, with no receipt yet.
+    const documentId = newId();
+    await env.DB.prepare(
+      "INSERT INTO documents (id, workspace_id, source_id, external_id, title, mime, latest_version_no, state, created_at, updated_at) VALUES (?, ?, ?, ?, 'Racing', 'text/html', 0, 'active', 1, 1)",
+    )
+      .bind(documentId, user.workspaceId, sourceId, `https://docs.example.com/${documentId}`)
+      .run();
+
+    await env.SYNC_WF.create({ id: newId(), params: { workspaceId: user.workspaceId, sourceId, mode: "purge" } });
+    // The purge began the document's deletion, and its delete flow verifies it. The purge runs asynchronously, so poll the receipt.
+    await waitUntil(async () => {
+      const [receipt] = await rows<{ status: string }>(
+        "SELECT status FROM deletion_receipts WHERE target_id = ?",
+        documentId,
+      );
+      return receipt?.status === "verified";
+    }, "racing document receipt");
+    expect(await rows("SELECT id FROM deletion_receipts WHERE target_id = ?", documentId)).toHaveLength(1);
+    expect(await rows("SELECT id FROM documents WHERE id = ?", documentId)).toHaveLength(0);
+
+    // A purge that ran out of rounds before the delete finished is followed by a repeat DELETE, which starts another.
+    for (const instance of await w.sync.get()) await instance.waitForStatus("complete");
+    if ((await rows("SELECT id FROM sources WHERE id = ?", sourceId)).length > 0) {
+      expect((await api(user, "DELETE", `/sources/${sourceId}`)).status).toBe(202);
+      for (const instance of await w.sync.get()) await instance.waitForStatus("complete");
+    }
+    expect(await rows("SELECT id FROM sources WHERE id = ?", sourceId)).toHaveLength(0);
   });
 });

@@ -190,6 +190,11 @@ const cases: IsolationCase[] = [
     kind: "update",
     run: (ctx, a) => sources.updateSource(ctx, a.sourceId, { name: "Renamed" }),
   },
+  {
+    name: "markSourceDeleting",
+    kind: "update",
+    run: (ctx, a) => sources.markSourceDeleting(ctx, a.sourceId),
+  },
   // The spare source has no documents, so the delete is not blocked by documents.source_id.
   {
     name: "deleteSource",

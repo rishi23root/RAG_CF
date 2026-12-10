@@ -4,20 +4,25 @@ import { SourceError } from "@docchat/connectors";
 import {
   CreateSourceRequestSchema,
   CreateSourceResponseSchema,
+  DeleteSourceResponseSchema,
   LIMITS,
+  PatchSourceRequestSchema,
   SourceIdSchema,
   SourceListResponseSchema,
+  SourceSchema,
   SyncSourceResponseSchema,
   type Source,
   type SourceListResponse,
 } from "@docchat/shared";
 import { z } from "zod";
-import { listDocuments, getWorkspaceUsage } from "../db/repos/documents";
+import { getWorkspaceUsage, listDocuments, listDocumentsBySource } from "../db/repos/documents";
 import {
   createSource,
   deleteSource,
   getLiveSource,
+  getSource,
   listLiveSources,
+  markSourceDeleting,
   parseSourceConfig,
   updateSource,
 } from "../db/repos/sources";
@@ -25,7 +30,7 @@ import type { SourceRow } from "../db/types";
 import { AppError } from "../middleware/error";
 import { requireCtx, requireSession } from "../middleware/session";
 import { createUrlConnector } from "../lib/ssrf";
-import { documentLimitMessage, startSync } from "../workflows/sync";
+import { deleteSourceDocuments, documentLimitMessage, startSync } from "../workflows/sync";
 
 const notFound = () => new AppError("NOT_FOUND", 404, "Source not found.");
 
@@ -180,7 +185,53 @@ const syncSourceHandler: RequestHandler = async (req, res, next) => {
   }
 };
 
+const patchSourceHandler: RequestHandler = async (req, res, next) => {
+  try {
+    const ctx = requireCtx(req);
+    const parsed = SourceIdSchema.safeParse(req.params.id);
+    if (!parsed.success) throw notFound();
+    const source = await getLiveSource(ctx, parsed.data);
+    if (!source) throw notFound();
+    const body = parseBody(PatchSourceRequestSchema, req.body);
+    await updateSource(ctx, source.id, {
+      ...(body.name !== undefined ? { name: body.name } : {}),
+      ...(body.autoSync !== undefined ? { auto_sync: body.autoSync ? 1 : 0 } : {}),
+    });
+    const documents = await listDocumentsBySource(ctx, source.id);
+    const updated = await getLiveSource(ctx, source.id);
+    if (!updated) throw notFound();
+    const documentCount = documents.filter((d) => d.state === "active").length;
+    res.json(SourceSchema.parse(toSource(updated, documentCount)));
+  } catch (err) {
+    next(err);
+  }
+};
+
+const deleteSourceHandler: RequestHandler = async (req, res, next) => {
+  try {
+    const ctx = requireCtx(req);
+    const parsed = SourceIdSchema.safeParse(req.params.id);
+    if (!parsed.success) throw notFound();
+    // Not getLiveSource: a repeat DELETE of a source being deleted answers with the receipts of what is left.
+    const source = await getSource(ctx, parsed.data);
+    if (!source) throw notFound();
+    if (source.type === "upload") {
+      throw new AppError("NOT_DELETABLE", 400, "The Uploads source cannot be deleted. Delete its documents instead.");
+    }
+    if (!(await markSourceDeleting(ctx, source.id))) throw notFound();
+    const receiptIds = await deleteSourceDocuments(ctx, source.id);
+    // The purge removes the source row once no document references it (the foreign key).
+    await startSync({ workspaceId: ctx.workspaceId, sourceId: source.id, mode: "purge" });
+    const response = DeleteSourceResponseSchema.parse({ receiptIds });
+    res.status(202).json(response);
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const sourcesRouter = Router();
 sourcesRouter.get("/sources", requireSession, listSourcesHandler);
 sourcesRouter.post("/sources", requireSession, rateLimitUrlImport, jsonBody, createSourceHandler);
 sourcesRouter.post("/sources/:id/sync", requireSession, rateLimitUrlImport, syncSourceHandler);
+sourcesRouter.patch("/sources/:id", requireSession, jsonBody, patchSourceHandler);
+sourcesRouter.delete("/sources/:id", requireSession, deleteSourceHandler);

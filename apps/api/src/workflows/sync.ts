@@ -4,6 +4,7 @@ import { SourceError, type FetchedItem } from "@docchat/connectors";
 import { LIMITS } from "@docchat/shared";
 import { z } from "zod";
 import {
+  beginDocumentDeletion,
   createDocument,
   createVersion,
   deleteDocument,
@@ -12,17 +13,19 @@ import {
   getDocumentByExternalId,
   getVersion,
   getWorkspaceUsage,
+  listDocumentsBySource,
   listVersions,
   updateDocument,
   updateVersion,
 } from "../db/repos/documents";
-import { getLiveSource, parseSourceConfig, updateSource } from "../db/repos/sources";
+import { deleteSource, getLiveSource, getSource, parseSourceConfig, updateSource } from "../db/repos/sources";
 import type { Ctx, SourceRow } from "../db/types";
 import { newId } from "../lib/ids";
 import { log } from "../lib/log";
 import { createUrlConnector } from "../lib/ssrf";
 import { AppError } from "../middleware/error";
 import { deleteOriginal, originalKey, putOriginal } from "../services/storage";
+import { startDeletion } from "./delete";
 import type { IngestParams } from "./ingest";
 
 export const SyncParamsSchema = z.object({
@@ -55,6 +58,44 @@ export async function startSync(params: SyncParams): Promise<void> {
   } catch {
     throw new AppError("SYNC_UNAVAILABLE", 503, "We could not start the import. Try again in a moment.");
   }
+}
+
+/**
+ * Begins the deletion of every document of a source and starts its delete Workflow. Returns the receipt
+ * ids. A document already being deleted keeps its receipt and gets no second run.
+ */
+export async function deleteSourceDocuments(ctx: Ctx, sourceId: string): Promise<string[]> {
+  const receiptIds: string[] = [];
+  for (const doc of await listDocumentsBySource(ctx, sourceId)) {
+    const begun = await beginDocumentDeletion(ctx, doc.id);
+    if (!begun) continue;
+    if (begun.created) {
+      await startDeletion({ workspaceId: ctx.workspaceId, documentId: doc.id, receiptId: begun.receiptId });
+    }
+    receiptIds.push(begun.receiptId);
+  }
+  return receiptIds;
+}
+
+/** Purge rounds: a round every 30 seconds, so a source waits up to 20 minutes for its documents to go. */
+const PURGE_ROUNDS = 40;
+const PURGE_WAIT = "30 seconds";
+
+/**
+ * One purge round. Returns true when the source row is gone or was never to be purged. A source that is
+ * not marked deleting is never removed here. An active document a racing sync made is deleted again.
+ */
+async function purgeRound(ctx: Ctx, sourceId: string): Promise<boolean> {
+  const row = await getSource(ctx, sourceId);
+  if (!row) return true;
+  if (!parseSourceConfig(row).deleting) return true;
+  const documents = await listDocumentsBySource(ctx, sourceId);
+  if (documents.some((d) => d.state === "active")) await deleteSourceDocuments(ctx, sourceId);
+  if (documents.length === 0) {
+    await deleteSource(ctx, sourceId);
+    return true;
+  }
+  return false;
 }
 
 /** What one import attempt decided. Ids and short messages only: step results are stored by the platform. */
@@ -206,8 +247,17 @@ export class SyncSourceWorkflow extends WorkflowEntrypoint<CloudflareEnv, SyncPa
     const ctx: Ctx = { workspaceId, userId: "" };
 
     if (mode === "purge") {
-      await this.purge();
-      return { status: "purged" as const };
+      for (let i = 0; i < PURGE_ROUNDS; i += 1) {
+        const done = await step.do(`purge-${i}`, STEP, async (): Promise<boolean> => purgeRound(ctx, sourceId));
+        if (done) {
+          log("sync.purged", { instanceId: event.instanceId, status: "purged" });
+          return { status: "purged" as const };
+        }
+        await step.sleep(`purge-wait-${i}`, PURGE_WAIT);
+      }
+      // A repeat DELETE starts a new purge.
+      log("sync.purge_waiting", { instanceId: event.instanceId, status: "waiting" });
+      return { status: "waiting" as const };
     }
 
     try {
@@ -236,10 +286,5 @@ export class SyncSourceWorkflow extends WorkflowEntrypoint<CloudflareEnv, SyncPa
       });
       throw err;
     }
-  }
-
-  /** Purge mode. The delete flow for sources fills this in; for now a purge does nothing. */
-  async purge(): Promise<void> {
-    // Nothing to purge yet.
   }
 }

@@ -18,6 +18,9 @@ export const CitationSchema = z.object({
   kind: z.enum(["text", "table"]),
   snippet: z.string().max(300),
   source: z.enum(["text", "ocr"]),
+  // Set for a citation of a web page (FR-62): its address, and the section heading the passage sits under.
+  url: z.string().max(2048).regex(/^https?:\/\//).optional(),
+  headingPath: z.string().max(300).optional(),
 });
 export type Citation = z.infer<typeof CitationSchema>;
 

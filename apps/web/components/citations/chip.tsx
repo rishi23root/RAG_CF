@@ -53,6 +53,20 @@ export function CitationChip({ citation }: { citation: Citation }) {
         >
           <span className="flex flex-col gap-1 rounded-md border bg-popover p-3 text-left text-xs font-normal text-popover-foreground shadow-md">
             <span className="font-semibold break-words">{citation.title}</span>
+            {citation.headingPath && (
+              <span className="text-muted-foreground break-words">{citation.headingPath}</span>
+            )}
+            {citation.url && (
+              // The schema allows only http and https here.
+              <a
+                href={citation.url}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="break-all underline"
+              >
+                {citation.url}
+              </a>
+            )}
             <span className="text-muted-foreground">
               v{citation.versionNo}
               {pages && ` · ${pages}`}

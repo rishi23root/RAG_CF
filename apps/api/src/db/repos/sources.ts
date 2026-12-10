@@ -77,3 +77,15 @@ export async function getLiveSource(ctx: Ctx, id: string): Promise<SourceRow | n
   if (!row || parseSourceConfig(row).deleting) return null;
   return row;
 }
+
+/**
+ * Marks a source 'deleting' in its config, which hides it from the API. The status column allows no
+ * other value for this, so the mark lives in config_json. Its documents and then its row are removed
+ * by the delete flow and the purge.
+ */
+export async function markSourceDeleting(ctx: Ctx, id: string): Promise<boolean> {
+  const row = await getSource(ctx, id);
+  if (!row) return false;
+  const config_json = JSON.stringify({ ...parseSourceConfig(row), deleting: true });
+  return updateSource(ctx, id, { config_json, status: "idle" });
+}
