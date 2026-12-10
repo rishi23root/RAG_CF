@@ -1,0 +1,15 @@
+<!-- page 1 -->
+
+# Research Notes on Document Layout
+
+## Background
+
+Layout analysis splits a page into visual regions. Each region gets a type such as text or table. Reading order matters for chunks that keep context. Column breaks, sidebars and captions add difficulty. Plain extraction often merges them into one flow. Parsers therefore need geometry as well as text. Good layout signals improve retrieval quality later. Errors here spread into every downstream answer. Small mistakes are costly.
+
+Table detection is a separate and harder problem. Ruled tables carry explicit lines for guidance. Borderless tables rely on alignment and spacing. Their columns are inferred from text positions. Row boundaries are harder to recover reliably. Headers may repeat across pages in long tables. Cells that wrap onto a second line add more doubt. Parsers must keep such tables separate from prose. That keeps answers grounded.
+
+## Method
+
+We built a fixture set of six synthetic documents. Each one covers one distinct layout pattern. All files are generated from a committed script. Fonts are limited to the built-in Helvetica set. Text is placed at explicit coordinates on each page. Tables use rules, spacing or repeated headers. A scanned page is simulated with a bitmap image. Expected output is compared byte for byte later. Results are then scored by hand.
+
+Each parser run is compared with a stored answer. Differences in order or text count as failures. Column lines are checked against their baselines. Table cells are matched by position and header. Repeated headers must not appear as data rows. Scanned pages must fall back to a clear error. Encrypted files are rejected before any parsing. No external service sees the fixture content. Changes need a fresh snapshot review.
