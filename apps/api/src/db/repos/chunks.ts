@@ -46,8 +46,9 @@ export async function insertChunks(
     const { workspace_id: _workspaceId, ...values } = row;
     return insertStatement(ctx, "chunks", values, { table: "document_versions", id: version.id });
   });
-  await db().batch(statements);
-  return rows;
+  // A guarded insert writes nothing if the version went away after the read above; report only rows that were stored.
+  const results = await db().batch(statements);
+  return rows.filter((_row, i) => (results[i]?.meta.changes ?? 0) > 0);
 }
 
 export function getChunk(ctx: Ctx, id: string): Promise<ChunkRow | null> {

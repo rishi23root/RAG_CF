@@ -8,6 +8,7 @@ import * as documents from "../../src/db/repos/documents";
 import * as chunks from "../../src/db/repos/chunks";
 import * as conversations from "../../src/db/repos/conversations";
 import * as receipts from "../../src/db/repos/receipts";
+import { insertStatement } from "../../src/db/scoped";
 
 // Test storage is shared across tests and files, so every seed uses fresh ids and never assumes an empty table.
 
@@ -398,5 +399,45 @@ describe("repositories: identifiers", () => {
 
     expect(await snapshot(ctxA.workspaceId)).toBe(beforeA);
     expect(await snapshot(ctxB.workspaceId)).toBe(beforeB);
+  });
+});
+
+describe("repositories: guarded inserts", () => {
+  it("insertChunks into a missing version returns nothing and writes nothing", async () => {
+    const ctxA = await seedCtx();
+    await seedAll(ctxA);
+    const before = await snapshot(ctxA.workspaceId);
+
+    const rows = await chunks.insertChunks(ctxA, newId(), [
+      { ordinal: 0, kind: "text", text: "orphan", token_count: 1 },
+    ]);
+    expect(rows).toEqual([]);
+    expect(await snapshot(ctxA.workspaceId)).toBe(before);
+  });
+
+  it("a guarded chunk statement whose parent is missing reports zero changes", async () => {
+    const ctxA = await seedCtx();
+    const idsA = await seedAll(ctxA);
+    const before = await snapshot(ctxA.workspaceId);
+    const documentId = (await documents.getVersion(ctxA, idsA.versionId))?.document_id;
+    if (!documentId) throw new Error("seed failed: version document");
+
+    const stmt = insertStatement(
+      ctxA,
+      "chunks",
+      {
+        id: newId(),
+        document_id: documentId,
+        version_id: idsA.versionId,
+        ordinal: 0,
+        kind: "text",
+        text: "x",
+        token_count: 1,
+      },
+      { table: "document_versions", id: newId() },
+    );
+    const results = await env.DB.batch([stmt]);
+    expect(results[0]?.meta.changes).toBe(0);
+    expect(await snapshot(ctxA.workspaceId)).toBe(before);
   });
 });

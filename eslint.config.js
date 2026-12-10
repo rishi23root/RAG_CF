@@ -33,6 +33,24 @@ export default tseslint.config(
           message:
             "Raw D1 access (DB.prepare/exec/batch) is only allowed in apps/api/src/db. Use a repository function (NFR-01).",
         },
+        {
+          selector:
+            "ImportDeclaration[source.value=/(^|\\/)db\\/(client|scoped)(\\.ts)?$/]",
+          message:
+            "The D1 handle and the SQL helpers are internal to apps/api/src/db. Import a repository from apps/api/src/db/repos instead (NFR-01).",
+        },
+        {
+          selector:
+            "CallExpression[callee.computed=true][callee.property.value=/^(prepare|exec|batch)$/][callee.object.type='MemberExpression'][callee.object.property.name='DB']",
+          message:
+            "Raw D1 access (DB.prepare/exec/batch) is only allowed in apps/api/src/db. Use a repository function (NFR-01).",
+        },
+        {
+          selector:
+            "VariableDeclarator[id.type='ObjectPattern'][init.type='MemberExpression'][init.property.name='DB']",
+          message:
+            "Raw D1 access (DB.prepare/exec/batch) is only allowed in apps/api/src/db. Use a repository function (NFR-01).",
+        },
       ],
     },
   },

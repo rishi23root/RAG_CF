@@ -56,4 +56,59 @@ export class Holder {
   it("flags DB.prepare in apps/web", async () => {
     expect(await restrictedMessages(prepareSnippet, "apps/web/app/example.ts")).toHaveLength(1);
   });
+
+  it("flags db() from the client module outside apps/api/src/db", async () => {
+    const code = `
+import { db } from "../db/client";
+export function run() {
+  return db().prepare("select 1");
+}
+`;
+    expect(await restrictedMessages(code, "apps/api/src/routes/example.ts")).not.toEqual([]);
+  });
+
+  it("flags importing the scoped SQL helpers outside apps/api/src/db", async () => {
+    const code = `
+import { getScoped } from "../db/scoped";
+export const f = getScoped;
+`;
+    expect(await restrictedMessages(code, "apps/api/src/routes/example.ts")).not.toEqual([]);
+  });
+
+  it('flags a computed DB["prepare"] call outside apps/api/src/db', async () => {
+    const code = `
+declare const env: { DB: { prepare(sql: string): unknown } };
+export function run() {
+  return env.DB["prepare"]("select 1");
+}
+`;
+    expect(await restrictedMessages(code, "apps/api/src/routes/example.ts")).not.toEqual([]);
+  });
+
+  it("flags destructuring prepare off DB outside apps/api/src/db", async () => {
+    const code = `
+declare const env: { DB: { prepare(sql: string): unknown } };
+export function run() {
+  const { prepare } = env.DB;
+  return prepare("select 1");
+}
+`;
+    expect(await restrictedMessages(code, "apps/api/src/routes/example.ts")).not.toEqual([]);
+  });
+
+  it("allows importing the D1 client inside apps/api/src/db", async () => {
+    const code = `
+import { db } from "../client";
+export const handle = db;
+`;
+    expect(await restrictedMessages(code, "apps/api/src/db/repos/example.ts")).toEqual([]);
+  });
+
+  it("allows importing a repository module outside apps/api/src/db", async () => {
+    const code = `
+import { getSource } from "../db/repos/sources";
+export const f = getSource;
+`;
+    expect(await restrictedMessages(code, "apps/api/src/routes/example.ts")).toEqual([]);
+  });
 });
