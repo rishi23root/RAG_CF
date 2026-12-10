@@ -61,5 +61,42 @@
   },
 
   // Required secret NAMES only. Values: `wrangler secret put` (production), .dev.vars (local).
-  "secrets": { "required": ["BETTER_AUTH_SECRET", "TURNSTILE_SECRET_KEY"] }
+  "secrets": { "required": ["BETTER_AUTH_SECRET", "TURNSTILE_SECRET_KEY"] },
+
+  // Local `pnpm dev` only, never deployed. The dev Vectorize index keeps local runs out of the
+  // production index. Environments do not inherit bindings, vars or secrets, so this repeats them:
+  // a binding added at the top level must be added here too.
+  "env": {
+    "dev": {
+      "d1_databases": [
+        { "binding": "DB", "database_name": "docchat", "migrations_dir": "./apps/api/migrations" }
+      ],
+      "r2_buckets": [{ "binding": "FILES", "bucket_name": "docchat-files" }],
+      "vectorize": [{ "binding": "VECTORS", "index_name": "docchat-chunks-dev", "remote": true }],
+      "ai": { "binding": "AI", "remote": true },
+      "workflows": [
+        { "name": "docchat-ingest", "binding": "INGEST_WF", "class_name": "IngestVersionWorkflow" },
+        { "name": "docchat-delete", "binding": "DELETE_WF", "class_name": "DeleteDocumentWorkflow" },
+        { "name": "docchat-sync", "binding": "SYNC_WF", "class_name": "SyncSourceWorkflow" }
+      ],
+      "ratelimits": [
+        { "name": "RL_AUTH", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
+        { "name": "RL_SIGNUP", "namespace_id": "1004", "simple": { "limit": 5, "period": 60 } },
+        { "name": "RL_UPLOAD", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
+        { "name": "RL_CHAT", "namespace_id": "1003", "simple": { "limit": 20, "period": 60 } }
+      ],
+      "vars": {
+        "APP_URL": "http://localhost:8787",
+        "LLM_MODEL": "@cf/openai/gpt-oss-120b",
+        "LLM_FALLBACK_MODEL": "@cf/google/gemma-4-26b-a4b-it",
+        "EMBED_MODEL": "@cf/baai/bge-m3",
+        "RERANK_MODEL": "@cf/baai/bge-reranker-base",
+        "T_REFUSE": "0.20",
+        "T_ANSWER": "0.45",
+        "RERANK_MIN": "0.10",
+        "TURNSTILE_SITE_KEY": "1x00000000000000000000AA"
+      },
+      "secrets": { "required": ["BETTER_AUTH_SECRET", "TURNSTILE_SECRET_KEY"] }
+    }
+  }
 }
