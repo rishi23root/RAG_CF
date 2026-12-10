@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import {
   BulkDeleteResponseSchema,
   DeleteDocumentResponseSchema,
+  DeletionCountsSchema,
   DeletionReceiptSchema,
   DocumentListResponseSchema,
   UploadResponseSchema,
@@ -55,7 +56,9 @@ describe("DELETE /api/documents/:id", () => {
     expect(res.status).toBe(202);
     const { receiptId } = DeleteDocumentResponseSchema.parse(await res.json());
 
-    expect(await stateOf(doc.documentId)).toBe("deleting");
+    // The Workflow runs for real and may already have removed the row, so either state is valid here.
+    const state = await stateOf(doc.documentId);
+    expect(state === undefined || state === "deleting").toBe(true);
     const list = DocumentListResponseSchema.parse(await (await api(owner, "GET", "/documents")).json());
     expect(list.items.map((item) => item.id)).not.toContain(doc.documentId);
     expect((await api(owner, "GET", `/documents/${doc.documentId}`)).status).toBe(404);
@@ -65,14 +68,15 @@ describe("DELETE /api/documents/:id", () => {
     const text = await receiptRes.text();
     expect(text).not.toContain("secret-contract");
     const receipt = DeletionReceiptSchema.parse(JSON.parse(text));
+    // The Workflow may have verified the receipt already. It must never be failed here.
+    expect(["running", "verified"]).toContain(receipt.status);
+    expect(receipt.counts === null || DeletionCountsSchema.safeParse(receipt.counts).success).toBe(true);
     expect(receipt).toMatchObject({
       id: receiptId,
-      status: "running",
       targetType: "document",
       targetId: doc.documentId,
-      counts: null,
-      summary: "Deleting…",
     });
+    if (receipt.status === "running") expect(receipt.summary).toBe("Deleting…");
   });
 
   it("is idempotent: a repeat DELETE returns the same receipt and keeps one receipt row", async () => {

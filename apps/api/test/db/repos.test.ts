@@ -8,6 +8,7 @@ import * as documents from "../../src/db/repos/documents";
 import * as chunks from "../../src/db/repos/chunks";
 import * as conversations from "../../src/db/repos/conversations";
 import * as receipts from "../../src/db/repos/receipts";
+import * as system from "../../src/db/repos/system";
 
 // Test storage is shared across tests and files, so every seed uses fresh ids and never assumes an empty table.
 
@@ -20,6 +21,7 @@ interface SeededIds {
   chunkIds: string[];
   conversationId: string;
   messageId: string;
+  citingMessageId: string;
   receiptId: string;
 }
 
@@ -113,6 +115,15 @@ async function seedAll(ctx: Ctx): Promise<SeededIds> {
     }),
     "message",
   );
+  const citing = must(
+    await conversations.createMessage(ctx, {
+      conversation_id: conversation.id,
+      role: "assistant",
+      content: "An answer.",
+      cited_document_ids: JSON.stringify([doc.id]),
+    }),
+    "citing message",
+  );
   const receipt = must(
     await receipts.createReceipt(ctx, { target_type: "document", target_id: doc.id }),
     "receipt",
@@ -126,6 +137,7 @@ async function seedAll(ctx: Ctx): Promise<SeededIds> {
     chunkIds: insertedChunks.map((c) => c.id),
     conversationId: conversation.id,
     messageId: message.id,
+    citingMessageId: citing.id,
     receiptId: receipt.id,
   };
 }
@@ -301,6 +313,57 @@ const cases: IsolationCase[] = [
     run: (ctx, a) => documents.beginDocumentDeletion(ctx, a.documentId),
   },
   {
+    name: "countDocumentDerived",
+    kind: "read",
+    // A count of zero is "nothing" for a foreign workspace; the owner's count is non-zero.
+    run: async (ctx, a) => {
+      const counted = await chunks.countDocumentDerived(ctx, a.documentId);
+      return counted.chunks + counted.insights > 0 ? counted : null;
+    },
+  },
+  {
+    name: "deleteDocumentDerived",
+    kind: "delete",
+    run: async (ctx, a) => {
+      const removed = await chunks.deleteDocumentDerived(ctx, a.documentId);
+      return removed.chunks + removed.insights > 0 ? removed : null;
+    },
+  },
+  {
+    name: "maxOrdinalByVersion",
+    kind: "read",
+    run: async (ctx, a) => {
+      const ordinals = await chunks.maxOrdinalByVersion(ctx, a.documentId);
+      return ordinals.size > 0 ? ordinals : null;
+    },
+  },
+  {
+    name: "countMessagesCiting",
+    kind: "read",
+    run: async (ctx, a) => {
+      const count = await conversations.countMessagesCiting(ctx, a.documentId);
+      return count > 0 ? count : null;
+    },
+  },
+  {
+    name: "redactMessagesCiting",
+    kind: "update",
+    run: async (ctx, a) => {
+      const redacted = await conversations.redactMessagesCiting(ctx, a.documentId);
+      return redacted > 0 ? redacted : null;
+    },
+  },
+  {
+    // deleteDocumentRows returns nothing, so the case reports the document as it was before the delete.
+    name: "deleteDocumentRows",
+    kind: "delete",
+    run: async (ctx, a) => {
+      const before = await documents.getDocument(ctx, a.documentId);
+      await documents.deleteDocumentRows(ctx, a.documentId);
+      return before;
+    },
+  },
+  {
     name: "findReceiptForTarget",
     kind: "read",
     run: (ctx, a) => receipts.findReceiptForTarget(ctx, "document", a.documentId),
@@ -329,12 +392,20 @@ describe("repositories: workspace isolation", () => {
   });
 });
 
-const EXEMPT = ["getWorkspace", "getOrCreateWorkspaceForUser", "createSource", "createConversation", "createReceipt"];
+const EXEMPT = [
+  "getWorkspace",
+  "getOrCreateWorkspaceForUser",
+  "createSource",
+  "createConversation",
+  "createReceipt",
+  // The system sweep query. It is cross-workspace by design and is tested in delete.test.ts.
+  "listStuckDeletions",
+];
 
 describe("repositories: coverage guard", () => {
   it("every exported repo function has an isolation case, except the exempt ones", () => {
     const exported: string[] = [];
-    for (const mod of [workspaces, sources, documents, chunks, conversations, receipts]) {
+    for (const mod of [workspaces, sources, documents, chunks, conversations, receipts, system]) {
       for (const [key, value] of Object.entries(mod)) {
         if (typeof value === "function") exported.push(key);
       }

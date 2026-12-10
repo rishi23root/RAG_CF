@@ -1,4 +1,5 @@
 import { INGEST_LIMITS } from "@docchat/shared";
+import { db } from "../client";
 import { newId } from "../../lib/ids";
 import {
   deleteScoped,
@@ -8,7 +9,7 @@ import {
   listScoped,
   updateScoped,
 } from "../scoped";
-import { db } from "../client";
+
 import type { ChunkRow, Ctx, InsightRow, VersionRow } from "../types";
 
 export async function insertChunks(
@@ -116,4 +117,50 @@ export function updateInsight(
 
 export function deleteInsight(ctx: Ctx, versionId: string): Promise<boolean> {
   return deleteScoped(ctx, "insights", { version_id: versionId });
+}
+
+/** How many chunk and insight rows one document still has in this workspace. */
+export async function countDocumentDerived(
+  ctx: Ctx,
+  documentId: string,
+): Promise<{ chunks: number; insights: number }> {
+  const chunkCount = await db()
+    .prepare("SELECT COUNT(*) AS n FROM chunks WHERE document_id = ? AND workspace_id = ?")
+    .bind(documentId, ctx.workspaceId)
+    .first<{ n: number }>();
+  const insightCount = await db()
+    .prepare("SELECT COUNT(*) AS n FROM insights WHERE document_id = ? AND workspace_id = ?")
+    .bind(documentId, ctx.workspaceId)
+    .first<{ n: number }>();
+  return { chunks: chunkCount?.n ?? 0, insights: insightCount?.n ?? 0 };
+}
+
+/** Deletes one document's chunk rows (FTS follows by trigger) and insight rows, in one batch. */
+export async function deleteDocumentDerived(
+  ctx: Ctx,
+  documentId: string,
+): Promise<{ chunks: number; insights: number }> {
+  const [chunkResult, insightResult] = await db().batch([
+    db()
+      .prepare("DELETE FROM chunks WHERE document_id = ? AND workspace_id = ?")
+      .bind(documentId, ctx.workspaceId),
+    db()
+      .prepare("DELETE FROM insights WHERE document_id = ? AND workspace_id = ?")
+      .bind(documentId, ctx.workspaceId),
+  ]);
+  return {
+    chunks: chunkResult?.meta.changes ?? 0,
+    insights: insightResult?.meta.changes ?? 0,
+  };
+}
+
+/** The highest chunk ordinal of each version of one document, so a delete can rebuild every vector id. */
+export async function maxOrdinalByVersion(ctx: Ctx, documentId: string): Promise<Map<string, number>> {
+  const result = await db()
+    .prepare(
+      "SELECT version_id, MAX(ordinal) AS m FROM chunks WHERE document_id = ? AND workspace_id = ? GROUP BY version_id",
+    )
+    .bind(documentId, ctx.workspaceId)
+    .all<{ version_id: string; m: number }>();
+  return new Map(result.results.map((row) => [row.version_id, row.m]));
 }

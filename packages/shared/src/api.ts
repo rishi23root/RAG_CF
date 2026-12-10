@@ -217,3 +217,6 @@ export function receiptSummary(r: { status: "running" | "verified" | "failed"; c
   if (c && c.messagesRedacted > 0) parts.push(plural(c.messagesRedacted, "chat answer redacted", "chat answers redacted"));
   return parts.length === 0 ? "Deleted and verified." : `Deleted and verified: ${parts.join(", ")}.`;
 }
+
+/** What a chat answer becomes once a document it cited is deleted (FR-72, SRS 7.6). */
+export const REDACTED_ANSWER = "[This answer cited a document that has been deleted.]";

@@ -1,5 +1,6 @@
-import { titleFromQuestion } from "@docchat/shared";
+import { REDACTED_ANSWER, titleFromQuestion } from "@docchat/shared";
 import { newId } from "../../lib/ids";
+import { db } from "../client";
 import { deleteScoped, getScoped, insertScoped, listScoped, updateScoped } from "../scoped";
 import type { ConversationRow, Ctx, MessageRow } from "../types";
 
@@ -132,4 +133,55 @@ export function updateMessage(
 
 export function deleteMessage(ctx: Ctx, id: string): Promise<boolean> {
   return deleteScoped(ctx, "messages", { id });
+}
+
+const UNTITLED = "Untitled";
+// A message cites the document when its stored id list names it. Invalid JSON never matches (CASE skips json_each).
+const CITES_DOCUMENT = `workspace_id = ? AND status != 'redacted' AND cited_document_ids IS NOT NULL
+  AND CASE WHEN json_valid(cited_document_ids)
+    THEN EXISTS (SELECT 1 FROM json_each(messages.cited_document_ids) WHERE json_each.value = ?)
+    ELSE 0 END`;
+const REDACT_BATCH = 50;
+
+/** How many saved answers in this workspace cite the document and are not redacted yet. */
+export async function countMessagesCiting(ctx: Ctx, documentId: string): Promise<number> {
+  const row = await db()
+    .prepare(`SELECT COUNT(*) AS n FROM messages WHERE ${CITES_DOCUMENT}`)
+    .bind(ctx.workspaceId, documentId)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+/**
+ * Redacts every answer that cites the document: the text becomes REDACTED_ANSWER and the citations go.
+ * A conversation whose title was generated from its first question goes back to "Untitled"; a title the
+ * user set stays. Returns how many answers were redacted.
+ */
+export async function redactMessagesCiting(ctx: Ctx, documentId: string): Promise<number> {
+  const matches = await db()
+    .prepare(`SELECT id, conversation_id FROM messages WHERE ${CITES_DOCUMENT}`)
+    .bind(ctx.workspaceId, documentId)
+    .all<{ id: string; conversation_id: string }>();
+  const rows = matches.results;
+  for (let start = 0; start < rows.length; start += REDACT_BATCH) {
+    await db().batch(
+      rows.slice(start, start + REDACT_BATCH).map((row) =>
+        db()
+          .prepare(
+            "UPDATE messages SET content = ?, status = 'redacted', citations_json = NULL WHERE id = ? AND workspace_id = ?",
+          )
+          .bind(REDACTED_ANSWER, row.id, ctx.workspaceId),
+      ),
+    );
+  }
+
+  for (const conversationId of new Set(rows.map((row) => row.conversation_id))) {
+    const conversation = await getConversation(ctx, conversationId);
+    if (!conversation || conversation.title === UNTITLED) continue;
+    const firstUser = (await listMessages(ctx, conversationId)).find((m) => m.role === "user");
+    if (firstUser && conversation.title === titleFromQuestion(firstUser.content)) {
+      await updateConversation(ctx, conversationId, { title: UNTITLED });
+    }
+  }
+  return rows.length;
 }
