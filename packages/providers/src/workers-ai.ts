@@ -1,10 +1,36 @@
 import { z } from "zod";
 import { runJson, runModel, type CallOptions } from "./run";
-import type { AiBinding, ChatModel, ChatRequest, EmbeddingProvider, OcrProvider, Providers, Reranker } from "./types";
+import type {
+  AiBinding,
+  ChatModel,
+  ChatRequest,
+  EmbeddingProvider,
+  MarkdownConverter,
+  OcrProvider,
+  Providers,
+  Reranker,
+} from "./types";
 
 const EMBED_BATCH_SIZE = 32;
 const OCR_PROMPT =
   "Transcribe exactly. Use Markdown tables for tables. Use [illegible] for unreadable text. Do not summarise or add anything.";
+
+/** The converter picks its parser from the extension. The user's filename is never sent. */
+const CONVERTER_EXTENSIONS: Record<string, string> = {
+  "application/pdf": "pdf",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx",
+  "application/vnd.ms-excel": "xls",
+  "application/vnd.oasis.opendocument.text": "odt",
+  "application/vnd.oasis.opendocument.spreadsheet": "ods",
+  "text/csv": "csv",
+  "text/html": "html",
+};
+
+const convertOutput = z.union([
+  z.object({ format: z.enum(["markdown", "text"]), data: z.string() }),
+  z.object({ format: z.literal("error") }),
+]);
 
 const embedOutput = z.object({ data: z.array(z.array(z.number())) });
 const rerankOutput = z.object({ response: z.array(z.object({ id: z.number().int().min(0), score: z.number() })) });
@@ -164,9 +190,31 @@ class WorkersAiOcr implements OcrProvider {
     ];
     const inputs = { messages: [{ role: "user", content }], max_tokens: 4096, temperature: 0 };
     const json = await runJson(this.ai, this.model, inputs, this.options);
-    const text = parse(chatOutput, json, this.model).choices[0]?.message.content;
-    if (!text) throw new Error(`model ${this.model} returned no content`);
-    return text;
+    const choice = parse(chatOutput, json, this.model).choices[0];
+    if (!choice) throw new Error(`model ${this.model} returned an unexpected response`);
+    return choice.message.content ?? "";
+  }
+}
+
+class WorkersAiConverter implements MarkdownConverter {
+  constructor(private readonly ai: AiBinding) {}
+
+  async toMarkdown(bytes: Uint8Array, mimeType: string): Promise<string> {
+    const extension = CONVERTER_EXTENSIONS[mimeType];
+    if (!extension) throw new Error(`unsupported mime type: ${mimeType}`);
+    if (!this.ai.toMarkdown) throw new Error("the AI binding cannot convert to markdown");
+    const name = `document.${extension}`;
+    const response = await this.ai.toMarkdown(
+      { name, blob: new Blob([new Uint8Array(bytes)], { type: mimeType }) },
+      { conversionOptions: { pdf: { metadata: false } } },
+    );
+    const parsed = convertOutput.safeParse(response);
+    if (!parsed.success) throw new Error("markdown conversion returned an unexpected response");
+    if (parsed.data.format === "error") throw new Error("markdown conversion failed");
+    // The service titles its output with the file name, which is not part of the document.
+    const { data } = parsed.data;
+    const [first = "", ...rest] = data.split("\n");
+    return first.trim() === `# ${name}` ? rest.join("\n").replace(/^(\r?\n)+/, "") : data;
   }
 }
 
@@ -191,5 +239,6 @@ export function createWorkersAiProviders(env: WorkersAiEnv, options: WorkersAiOp
     chat: new WorkersAiChat(env.AI, env.LLM_MODEL, { ...call, reasoningEffort: "low" }),
     fallbackChat: new WorkersAiChat(env.AI, env.LLM_FALLBACK_MODEL, call),
     ocr: new WorkersAiOcr(env.AI, env.LLM_FALLBACK_MODEL, call),
+    converter: new WorkersAiConverter(env.AI),
   };
 }

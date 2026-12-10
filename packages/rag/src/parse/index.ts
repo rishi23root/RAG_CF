@@ -5,3 +5,5 @@ export type { PdfParseErrorCode } from "./errors";
 export type { BBox, Block, ParsedPage, RawPage, TextItem } from "./types";
 export { buildLayout } from "./layout";
 export { parsePdf } from "./parse";
+export { parseDocument, unreadablePagesWarning } from "./document";
+export type { ParsedDocument, ParseProviders } from "./document";

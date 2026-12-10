@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { FakeMarkdownConverter, FakeOcrProvider } from "./fakes";
 import { ModelError } from "./run";
 import type { AiBinding } from "./types";
 import { createWorkersAiProviders } from "./workers-ai";
@@ -226,6 +227,99 @@ describe("ocr", () => {
     await build(ai).ocr.transcribe(new Uint8Array([1, 2, 3]));
     const messages = calls[0]?.inputs.messages as { content: { image_url?: { url: string } }[] }[];
     expect(messages[0]?.content[1]?.image_url?.url.startsWith("data:image/png;base64,")).toBe(true);
+  });
+});
+
+describe("ocr prompt and blank pages", () => {
+  it("requires verbatim transcription, Markdown tables and [illegible]", async () => {
+    const { ai, calls } = fakeAi(() => json({ choices: [{ message: { content: "t" } }] }));
+    await build(ai).ocr.transcribe(new Uint8Array([1]));
+    const messages = calls[0]?.inputs.messages as { content: { type: string; text?: string }[] }[];
+    const prompt = messages[0]?.content.find((part) => part.type === "text")?.text;
+    expect(prompt).toContain("Transcribe exactly");
+    expect(prompt).toContain("Do not summarise");
+    expect(prompt).toContain("Markdown tables");
+    expect(prompt).toContain("[illegible]");
+  });
+
+  it.each([null, ""])("returns an empty string for %j content", async (content) => {
+    const { ai } = fakeAi(() => json({ choices: [{ message: { content } }] }));
+    expect(await build(ai).ocr.transcribe(new Uint8Array([1]))).toBe("");
+  });
+
+  it.each([{}, { choices: [] }, { choices: [{ message: {} }] }])("throws for the response %j", async (body) => {
+    const { ai } = fakeAi(() => json(body));
+    await expect(build(ai).ocr.transcribe(new Uint8Array([1]))).rejects.toThrow();
+  });
+
+  it("throws for an HTTP error", async () => {
+    const { ai } = fakeAi(() => json({}, 400));
+    await expect(build(ai).ocr.transcribe(new Uint8Array([1]))).rejects.toBeInstanceOf(ModelError);
+  });
+});
+
+describe("markdown converter", () => {
+  type File = { name: string; blob: Blob };
+
+  function converterFor(result: unknown) {
+    const calls: { file: File; options: unknown }[] = [];
+    const ai: AiBinding = {
+      run: async () => json({}),
+      toMarkdown: async (file, options) => {
+        calls.push({ file, options });
+        return result;
+      },
+    };
+    return { converter: build(ai).converter, calls };
+  }
+
+  it.each([
+    ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "document.docx"],
+    ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "document.xlsx"],
+    ["application/vnd.ms-excel", "document.xls"],
+    ["application/vnd.oasis.opendocument.text", "document.odt"],
+    ["application/vnd.oasis.opendocument.spreadsheet", "document.ods"],
+    ["text/csv", "document.csv"],
+    ["text/html", "document.html"],
+    ["application/pdf", "document.pdf"],
+  ])("names a %s file %s", async (mimeType, name) => {
+    const { converter, calls } = converterFor({ format: "markdown", data: "body" });
+    expect(await converter.toMarkdown(new Uint8Array([1, 2, 3]), mimeType)).toBe("body");
+    expect(calls[0]?.file.name).toBe(name);
+    expect(calls[0]?.file.blob.type).toBe(mimeType);
+    expect([...new Uint8Array(await calls[0]!.file.blob.arrayBuffer())]).toEqual([1, 2, 3]);
+    expect(calls[0]?.options).toStrictEqual({ conversionOptions: { pdf: { metadata: false } } });
+  });
+
+  it("strips a leading heading equal to the file name, and no other", async () => {
+    const named = converterFor({ format: "markdown", data: "# document.csv\n\n## Sheet\n" });
+    expect(await named.converter.toMarkdown(new Uint8Array(), "text/csv")).toBe("## Sheet\n");
+    const other = converterFor({ format: "text", data: "# Title\nx" });
+    expect(await other.converter.toMarkdown(new Uint8Array(), "text/csv")).toBe("# Title\nx");
+  });
+
+  it.each([{ format: "error", error: "secret content" }, { format: "markdown" }, null])(
+    "throws without the service's text for %j",
+    async (result) => {
+      const { converter } = converterFor(result);
+      const error = await converter.toMarkdown(new Uint8Array(), "text/csv").catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).not.toContain("secret content");
+    },
+  );
+
+  it("throws for an unknown mime type", async () => {
+    const { converter, calls } = converterFor({ format: "markdown", data: "x" });
+    await expect(converter.toMarkdown(new Uint8Array(), "image/gif")).rejects.toThrow("image/gif");
+    expect(calls).toHaveLength(0);
+  });
+});
+
+describe("fakes", () => {
+  it("return the replies they were built with", async () => {
+    expect(await new FakeMarkdownConverter("# x").toMarkdown(new Uint8Array(), "text/csv")).toBe("# x");
+    expect(await new FakeOcrProvider("page text").transcribe(new Uint8Array())).toBe("page text");
+    expect(await new FakeOcrProvider().transcribe(new Uint8Array())).toBe("fake transcription");
   });
 });
 

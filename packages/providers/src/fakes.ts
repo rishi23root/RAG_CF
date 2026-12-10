@@ -1,4 +1,4 @@
-import type { ChatModel, ChatRequest, EmbeddingProvider, OcrProvider, Reranker } from "./types";
+import type { ChatModel, ChatRequest, EmbeddingProvider, MarkdownConverter, OcrProvider, Reranker } from "./types";
 
 const DIMENSIONS = 1024;
 
@@ -44,7 +44,17 @@ export class FakeChatModel implements ChatModel {
 export class FakeOcrProvider implements OcrProvider {
   readonly model = "fake-ocr";
 
+  constructor(private readonly reply = "fake transcription") {}
+
   async transcribe(_image: Uint8Array, _mimeType?: string): Promise<string> {
-    return "fake transcription";
+    return this.reply;
+  }
+}
+
+export class FakeMarkdownConverter implements MarkdownConverter {
+  constructor(private readonly markdown: string) {}
+
+  async toMarkdown(_bytes: Uint8Array, _mimeType: string): Promise<string> {
+    return this.markdown;
   }
 }
