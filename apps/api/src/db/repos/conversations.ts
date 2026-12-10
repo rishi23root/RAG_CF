@@ -1,0 +1,119 @@
+import { newId } from "../../lib/ids";
+import { deleteScoped, getScoped, insertScoped, listScoped, updateScoped } from "../scoped";
+import type { ConversationRow, Ctx, MessageRow } from "../types";
+
+export async function createConversation(
+  ctx: Ctx,
+  input?: { title?: string; scope_json?: string },
+): Promise<ConversationRow> {
+  const now = Date.now();
+  const row: ConversationRow = {
+    id: newId(),
+    workspace_id: ctx.workspaceId,
+    user_id: ctx.userId,
+    title: input?.title ?? "Untitled",
+    scope_json: input?.scope_json ?? '{"all":true}',
+    created_at: now,
+    updated_at: now,
+  };
+  const { workspace_id: _workspaceId, ...values } = row;
+  await insertScoped(ctx, "conversations", values);
+  return row;
+}
+
+export function getConversation(ctx: Ctx, id: string): Promise<ConversationRow | null> {
+  return getScoped<ConversationRow>(ctx, "conversations", id);
+}
+
+export function listConversations(ctx: Ctx): Promise<ConversationRow[]> {
+  return listScoped<ConversationRow>(ctx, "conversations", {}, "updated_at DESC, id DESC");
+}
+
+export function updateConversation(
+  ctx: Ctx,
+  id: string,
+  patch: Partial<Pick<ConversationRow, "title" | "scope_json">>,
+): Promise<boolean> {
+  return updateScoped(ctx, "conversations", id, { ...patch, updated_at: Date.now() });
+}
+
+export function deleteConversation(ctx: Ctx, id: string): Promise<boolean> {
+  return deleteScoped(ctx, "conversations", { id });
+}
+
+export async function createMessage(
+  ctx: Ctx,
+  input: {
+    conversation_id: string;
+    role: MessageRow["role"];
+    content: string;
+    status?: MessageRow["status"];
+    citations_json?: string;
+    cited_document_ids?: string;
+    rewritten_query?: string;
+    top_score?: number;
+    model?: string;
+    latency_ms?: number;
+  },
+): Promise<MessageRow | null> {
+  const row: MessageRow = {
+    id: newId(),
+    workspace_id: ctx.workspaceId,
+    conversation_id: input.conversation_id,
+    role: input.role,
+    content: input.content,
+    status: input.status ?? "answered",
+    citations_json: input.citations_json ?? null,
+    cited_document_ids: input.cited_document_ids ?? null,
+    rewritten_query: input.rewritten_query ?? null,
+    top_score: input.top_score ?? null,
+    model: input.model ?? null,
+    latency_ms: input.latency_ms ?? null,
+    feedback: null,
+    created_at: Date.now(),
+  };
+  const { workspace_id: _workspaceId, ...values } = row;
+  const inserted = await insertScoped(ctx, "messages", values, {
+    table: "conversations",
+    id: input.conversation_id,
+  });
+  return inserted ? row : null;
+}
+
+export function getMessage(ctx: Ctx, id: string): Promise<MessageRow | null> {
+  return getScoped<MessageRow>(ctx, "messages", id);
+}
+
+export function listMessages(ctx: Ctx, conversationId: string): Promise<MessageRow[]> {
+  return listScoped<MessageRow>(
+    ctx,
+    "messages",
+    { conversation_id: conversationId },
+    "created_at, id",
+  );
+}
+
+export function updateMessage(
+  ctx: Ctx,
+  id: string,
+  patch: Partial<
+    Pick<
+      MessageRow,
+      | "content"
+      | "status"
+      | "citations_json"
+      | "cited_document_ids"
+      | "rewritten_query"
+      | "top_score"
+      | "model"
+      | "latency_ms"
+      | "feedback"
+    >
+  >,
+): Promise<boolean> {
+  return updateScoped(ctx, "messages", id, patch);
+}
+
+export function deleteMessage(ctx: Ctx, id: string): Promise<boolean> {
+  return deleteScoped(ctx, "messages", { id });
+}

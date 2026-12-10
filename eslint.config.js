@@ -21,4 +21,19 @@ export default tseslint.config(
       "@typescript-eslint/ban-ts-comment": ["error", { "ts-ignore": "allow-with-description" }],
     },
   },
+  {
+    files: ["**/*.{ts,tsx,mts,js,mjs}"],
+    ignores: ["apps/api/src/db/**", "apps/api/test/db/**"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            "CallExpression[callee.type='MemberExpression'][callee.property.name=/^(prepare|exec|batch)$/][callee.object.type='MemberExpression'][callee.object.property.name='DB']",
+          message:
+            "Raw D1 access (DB.prepare/exec/batch) is only allowed in apps/api/src/db. Use a repository function (NFR-01).",
+        },
+      ],
+    },
+  },
 );

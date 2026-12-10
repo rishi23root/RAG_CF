@@ -1,0 +1,59 @@
+import path from "node:path";
+import { ESLint } from "eslint";
+import { describe, expect, it } from "vitest";
+
+// Runs in the node Vitest project. Proves the no-restricted-syntax rule that keeps raw D1 access inside apps/api/src/db.
+const repoRoot = path.resolve(import.meta.dirname, "../../../..");
+const eslint = new ESLint({ cwd: repoRoot });
+
+const RULE = "no-restricted-syntax";
+
+async function restrictedMessages(code: string, filePath: string): Promise<string[]> {
+  const [result] = await eslint.lintText(code, { filePath });
+  if (!result) throw new Error(`no lint result for ${filePath}`);
+  return result.messages.filter((m) => m.ruleId === RULE).map((m) => m.message);
+}
+
+const prepareSnippet = `
+declare const env: { DB: { prepare(sql: string): unknown } };
+export function run() {
+  return env.DB.prepare("select 1");
+}
+`;
+
+describe("raw D1 access lint guard", () => {
+  it("flags DB.prepare outside apps/api/src/db", async () => {
+    const messages = await restrictedMessages(prepareSnippet, "apps/api/src/routes/example.ts");
+    expect(messages).toHaveLength(1);
+  });
+
+  it("flags DB.exec through a member chain outside apps/api/src/db", async () => {
+    const code = `
+declare const c: { env: { DB: { exec(sql: string): unknown } } };
+export function run() {
+  return c.env.DB.exec("select 1");
+}
+`;
+    expect(await restrictedMessages(code, "apps/api/src/routes/example.ts")).toHaveLength(1);
+  });
+
+  it("flags DB.batch through this.env outside apps/api/src/db", async () => {
+    const code = `
+export class Holder {
+  env = { DB: { batch(_stmts: unknown[]): unknown { return _stmts; } } };
+  run() {
+    return this.env.DB.batch([]);
+  }
+}
+`;
+    expect(await restrictedMessages(code, "apps/api/src/routes/example.ts")).toHaveLength(1);
+  });
+
+  it("allows the same DB.prepare call inside apps/api/src/db", async () => {
+    expect(await restrictedMessages(prepareSnippet, "apps/api/src/db/example.ts")).toEqual([]);
+  });
+
+  it("flags DB.prepare in apps/web", async () => {
+    expect(await restrictedMessages(prepareSnippet, "apps/web/app/example.ts")).toHaveLength(1);
+  });
+});
