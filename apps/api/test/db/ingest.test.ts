@@ -374,6 +374,7 @@ describe("IngestVersionWorkflow", { timeout: 60_000 }, () => {
         upsert: failAfterFirstCall(vectors.upsert.bind(vectors), "upsert response lost"),
         getByIds: failAfterFirstCall(vectors.getByIds.bind(vectors), "getByIds response lost"),
         countVersion: failAfterFirstCall(vectors.countVersion.bind(vectors), "countVersion response lost"),
+        query: async () => [],
         deleteByIds: vectors.deleteByIds.bind(vectors),
       },
     };

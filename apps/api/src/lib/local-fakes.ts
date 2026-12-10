@@ -140,6 +140,15 @@ export function createLocalVectorStore(bucket: R2Bucket): VectorStore {
       return count;
     },
 
+    async query(namespace, vector, opts) {
+      const all = await queryLocalVectors(bucket, namespace, vector, Number.MAX_SAFE_INTEGER);
+      const allowed = opts.versionIds ? new Set(opts.versionIds) : null;
+      return all
+        .filter((m) => allowed === null || allowed.has(m.metadata.version_id))
+        .slice(0, opts.topK)
+        .map((m) => ({ id: m.id, score: m.score }));
+    },
+
     async deleteByIds(ids) {
       const keys = ids.map(keyOf);
       for (let start = 0; start < keys.length; start += DELETE_BATCH) {

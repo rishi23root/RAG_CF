@@ -204,6 +204,10 @@ export class FakeVectorStore implements VectorStore {
     return Math.min(1, matches.length);
   }
 
+  async query(): Promise<Array<{ id: string; score: number }>> {
+    return [];
+  }
+
   async deleteByIds(ids: string[]): Promise<void> {
     for (const id of ids) this.vectors.delete(id);
   }

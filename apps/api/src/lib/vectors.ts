@@ -20,6 +20,8 @@ export interface VectorStore {
   getByIds(ids: string[]): Promise<string[]>;
   /** How many matches a query filtered on version_id returns now (topK 1 is enough). */
   countVersion(namespace: string, versionId: string, probe: number[]): Promise<number>;
+  /** Nearest vectors in the namespace, ids and scores only, best first. With versionIds, only vectors whose metadata version_id is in the list. */
+  query(namespace: string, vector: number[], opts: { topK: number; versionIds?: string[] }): Promise<Array<{ id: string; score: number }>>;
   deleteByIds(ids: string[]): Promise<void>;
 }
 
@@ -64,6 +66,17 @@ export function createVectorizeStore(index: VectorizeIndex): VectorStore {
         returnMetadata: "none",
       });
       return matches.length;
+    },
+
+    async query(namespace, vector, opts) {
+      const { matches } = await index.query(vector, {
+        namespace,
+        topK: opts.topK,
+        returnValues: false,
+        returnMetadata: "none",
+        ...(opts.versionIds ? { filter: { version_id: { $in: opts.versionIds } } } : {}),
+      });
+      return matches.map((m) => ({ id: m.id, score: m.score }));
     },
 
     async deleteByIds(ids) {

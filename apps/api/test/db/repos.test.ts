@@ -319,7 +319,19 @@ describe("repositories: workspace isolation", () => {
   });
 });
 
-const EXEMPT = ["getWorkspace", "getOrCreateWorkspaceForUser", "createSource", "createConversation", "createReceipt"];
+// The retrieval reads are covered by their own isolation test in retrieval.test.ts.
+const EXEMPT = [
+  "getWorkspace",
+  "getOrCreateWorkspaceForUser",
+  "createSource",
+  "createConversation",
+  "createReceipt",
+  "resolveScope",
+  "gateVectorCandidates",
+  "ftsSearch",
+  "loadGatedChunks",
+  "listAdjacentChunks",
+];
 
 describe("repositories: coverage guard", () => {
   it("every exported repo function has an isolation case, except the exempt ones", () => {

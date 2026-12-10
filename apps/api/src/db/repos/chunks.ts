@@ -117,3 +117,105 @@ export function updateInsight(
 export function deleteInsight(ctx: Ctx, versionId: string): Promise<boolean> {
   return deleteScoped(ctx, "insights", { version_id: versionId });
 }
+
+export type GateReason = "not_found" | "deleting" | "superseded" | "out_of_scope" | "embed_model";
+
+const CHUNK_COLUMNS =
+  "c.rowid, c.id, c.workspace_id, c.document_id, c.version_id, c.ordinal, c.kind, c.page_start, c.page_end, c.heading_path, c.text, c.context_prefix, c.token_count";
+
+const GATE_SQL = `SELECT j.value AS id, c.document_id AS document_id,
+  CASE
+    WHEN c.id IS NULL OR d.id IS NULL THEN 'not_found'
+    WHEN d.state <> 'active' THEN 'deleting'
+    WHEN d.active_version_id IS NULL OR c.version_id <> d.active_version_id THEN 'superseded'
+    WHEN ?3 IS NOT NULL AND d.id NOT IN (SELECT value FROM json_each(?3)) THEN 'out_of_scope'
+    WHEN v.embed_model IS NULL OR v.embed_model <> ?4 THEN 'embed_model'
+    ELSE NULL END AS reason
+FROM json_each(?1) j
+LEFT JOIN chunks c ON c.id = j.value AND c.workspace_id = ?2
+LEFT JOIN documents d ON d.id = c.document_id AND d.workspace_id = ?2
+LEFT JOIN document_versions v ON v.id = c.version_id AND v.workspace_id = ?2
+ORDER BY j.key`;
+
+const FTS_SQL = `SELECT c.id AS id, c.document_id AS document_id, bm25(chunks_fts) AS score
+FROM chunks_fts JOIN chunks c ON c.rowid = chunks_fts.rowid
+JOIN documents d ON d.id = c.document_id AND d.active_version_id = c.version_id
+WHERE chunks_fts MATCH ?1 AND c.workspace_id = ?2 AND d.workspace_id = ?2 AND d.state = 'active'
+  AND (?3 IS NULL OR d.id IN (SELECT value FROM json_each(?3)))
+ORDER BY score LIMIT ?4`;
+
+/** A JSON array of document ids for `json_each`, or null for "all documents". */
+function scopeJson(documentIds: string[] | null): string | null {
+  return documentIds === null ? null : JSON.stringify(documentIds);
+}
+
+/** Checks each vector candidate against D1, in input order. A null reason means the candidate passed. */
+export async function gateVectorCandidates(
+  ctx: Ctx,
+  ids: string[],
+  documentIds: string[] | null,
+  embedModel: string,
+): Promise<Array<{ id: string; documentId: string | null; reason: GateReason | null }>> {
+  if (ids.length === 0) return [];
+  const { results } = await db()
+    .prepare(GATE_SQL)
+    .bind(JSON.stringify(ids), ctx.workspaceId, scopeJson(documentIds), embedModel)
+    .all<{ id: string; document_id: string | null; reason: GateReason | null }>();
+  return results.map((r) => ({
+    id: r.id,
+    // Never expose an id that is not in this workspace.
+    documentId: r.reason === "not_found" ? null : r.document_id,
+    reason: r.reason,
+  }));
+}
+
+/** Keyword search over the active chunks in scope, best BM25 first. `match` must already be sanitised. */
+export async function ftsSearch(
+  ctx: Ctx,
+  match: string,
+  documentIds: string[] | null,
+  limit: number,
+): Promise<Array<{ id: string; documentId: string; score: number }>> {
+  const { results } = await db()
+    .prepare(FTS_SQL)
+    .bind(match, ctx.workspaceId, scopeJson(documentIds), limit)
+    .all<{ id: string; document_id: string; score: number }>();
+  return results.map((r) => ({ id: r.id, documentId: r.document_id, score: r.score }));
+}
+
+/** The chunks among ids that are still active, in their active version, and in scope. Order is not guaranteed. */
+export async function loadGatedChunks(ctx: Ctx, ids: string[], documentIds: string[] | null): Promise<ChunkRow[]> {
+  if (ids.length === 0) return [];
+  const { results } = await db()
+    .prepare(
+      `SELECT ${CHUNK_COLUMNS}
+       FROM json_each(?1) j
+       JOIN chunks c ON c.id = j.value AND c.workspace_id = ?2
+       JOIN documents d ON d.id = c.document_id AND d.workspace_id = ?2 AND d.state = 'active' AND d.active_version_id = c.version_id
+       WHERE (?3 IS NULL OR d.id IN (SELECT value FROM json_each(?3)))`,
+    )
+    .bind(JSON.stringify(ids), ctx.workspaceId, scopeJson(documentIds))
+    .all<ChunkRow>();
+  return results;
+}
+
+/** Chunks at ordinal -1 and +1 around each anchor, in the anchor's version, only while that version is active. */
+export async function listAdjacentChunks(
+  ctx: Ctx,
+  anchors: Array<{ versionId: string; ordinal: number }>,
+): Promise<ChunkRow[]> {
+  if (anchors.length === 0) return [];
+  const { results } = await db()
+    .prepare(
+      `SELECT ${CHUNK_COLUMNS}
+       FROM chunks c
+       JOIN documents d ON d.id = c.document_id AND d.workspace_id = ?1 AND d.state = 'active' AND d.active_version_id = c.version_id
+       WHERE c.workspace_id = ?1 AND EXISTS (
+         SELECT 1 FROM json_each(?2) a
+         WHERE json_extract(a.value, '$.v') = c.version_id
+           AND c.ordinal IN (json_extract(a.value, '$.o') - 1, json_extract(a.value, '$.o') + 1))`,
+    )
+    .bind(ctx.workspaceId, JSON.stringify(anchors.map((a) => ({ v: a.versionId, o: a.ordinal }))))
+    .all<ChunkRow>();
+  return results;
+}

@@ -1,4 +1,5 @@
 import { newId } from "../../lib/ids";
+import { db } from "../client";
 import { deleteScoped, getScoped, insertScoped, listScoped, updateScoped } from "../scoped";
 import type { Ctx, DocumentRow, VersionRow } from "../types";
 
@@ -145,4 +146,29 @@ export function updateVersion(
 
 export function deleteVersion(ctx: Ctx, id: string): Promise<boolean> {
   return deleteScoped(ctx, "document_versions", { id });
+}
+
+export interface ScopeVersion {
+  documentId: string;
+  versionId: string;
+  embedModel: string | null;
+}
+
+/** The active version of each active document in scope (all documents when documentIds is null). */
+export async function resolveScope(ctx: Ctx, documentIds: string[] | null): Promise<ScopeVersion[]> {
+  const { results } = await db()
+    .prepare(
+      `SELECT d.id AS document_id, d.active_version_id AS version_id, v.embed_model AS embed_model
+       FROM documents d JOIN document_versions v ON v.id = d.active_version_id AND v.workspace_id = d.workspace_id
+       WHERE d.workspace_id = ?1 AND d.state = 'active' AND d.active_version_id IS NOT NULL
+         AND (?2 IS NULL OR d.id IN (SELECT value FROM json_each(?2)))
+       ORDER BY d.id`,
+    )
+    .bind(ctx.workspaceId, documentIds === null ? null : JSON.stringify(documentIds))
+    .all<{ document_id: string; version_id: string; embed_model: string | null }>();
+  return results.map((r) => ({
+    documentId: r.document_id,
+    versionId: r.version_id,
+    embedModel: r.embed_model,
+  }));
 }
