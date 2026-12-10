@@ -14,14 +14,26 @@ const chunk = (
 describe("selectNeighbours", () => {
   it("adds the previous and next table chunks of a table anchor, in that order", () => {
     const t5 = chunk("t5", 5, "table", "Fees");
-    const t4 = chunk("t4", 4, "table", "Other");
-    const t6 = chunk("t6", 6, "table", "Other");
+    const t4 = chunk("t4", 4, "table", "Fees");
+    const t6 = chunk("t6", 6, "table", "Fees");
     const out = selectNeighbours([t5], [t6, t4]);
 
     expect(out).toEqual([
       { anchorId: "t5", chunk: t4 },
       { anchorId: "t5", chunk: t6 },
     ]);
+  });
+
+  it("does not add a table under a different heading, even when adjacent", () => {
+    const a3 = chunk("a3", 3, "table", "A");
+    const b4 = chunk("b4", 4, "table", "B");
+    expect(selectNeighbours([a3], [b4])).toEqual([]);
+  });
+
+  it("adds a table continuation when both headings are null", () => {
+    const t3 = chunk("t3", 3, "table", null);
+    const t4 = chunk("t4", 4, "table", null);
+    expect(selectNeighbours([t3], [t4])).toEqual([{ anchorId: "t3", chunk: t4 }]);
   });
 
   it("adds a text neighbour that shares the anchor's heading path", () => {

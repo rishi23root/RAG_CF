@@ -11,8 +11,10 @@ export interface ExpandableChunk {
 
 /**
  * Picks neighbouring chunks (previous and next ordinal) to add around the top
- * hits, within a token budget. A neighbour is added only when it continues a
- * table or shares the anchor's heading path.
+ * hits, within a token budget. A neighbour is added only when either:
+ * - both are tables under the same heading path (a split table repeats its
+ *   caption under that heading; a null heading equals null), or
+ * - the anchor has a heading path and the neighbour shares it.
  */
 export function selectNeighbours<T extends ExpandableChunk>(
   top: T[],
@@ -30,7 +32,10 @@ export function selectNeighbours<T extends ExpandableChunk>(
         if (candidate.ordinal !== targetOrdinal) continue;
         if (taken.has(candidate.id)) continue;
 
-        const continuesTable = anchor.kind === "table" && candidate.kind === "table";
+        const continuesTable =
+          anchor.kind === "table" &&
+          candidate.kind === "table" &&
+          anchor.headingPath === candidate.headingPath;
         const sharesHeading =
           anchor.headingPath !== null && anchor.headingPath === candidate.headingPath;
         if (!continuesTable && !sharesHeading) continue;
