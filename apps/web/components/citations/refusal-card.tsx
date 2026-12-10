@@ -5,17 +5,21 @@ import { pageLabel } from "./pages";
 export function RefusalCard({
   citations,
   unverified,
+  stored,
 }: {
   citations: Citation[];
   unverified: boolean;
+  /** The server's saved wording. A live refusal has none. */
+  stored: string;
 }) {
   return (
     <Card className="gap-3 py-4 text-sm">
       <CardContent className="flex flex-col gap-3 px-4">
         <h2 className="font-semibold">
-          {unverified
-            ? "I found related passages but couldn't verify an answer."
-            : "I couldn't find this in your documents."}
+          {stored ||
+            (unverified
+              ? "I found related passages but couldn't verify an answer."
+              : "I couldn't find this in your documents.")}
         </h2>
         {citations.length > 0 && (
           <section className="flex flex-col gap-2">

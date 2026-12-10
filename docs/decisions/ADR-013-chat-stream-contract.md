@@ -21,5 +21,6 @@ The SRS names the events of `POST /api/chat/:conversationId/messages` but not al
 
 - The answer API must cut each `snippet` to 300 characters. The client drops an event that fails the schema.
 - `splitSentences` also splits after "e.g." and counts lines inside a code block.
-- A stored message has no sentence list, so after a reload a partial answer keeps its label but not its underlines.
+- A stored message has no sentence list or weak-match flag, so a reload keeps the label but loses underlines and the banner. The answer API ticket (#22) can add the fields.
+- A stored refusal's `content` is shown as the card's heading, so the API saves the refusal wording there.
 - The web app imports the file through one re-export, `apps/web/components/chat/events.ts`.

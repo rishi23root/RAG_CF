@@ -39,7 +39,11 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
     <article aria-busy={message.busy} className="flex flex-col gap-2 text-sm">
       {message.stage && <p className="text-muted-foreground">{message.stage}</p>}
       {status === "refused" ? (
-        <RefusalCard citations={citations} unverified={message.unverified} />
+        <RefusalCard
+          citations={citations}
+          unverified={message.unverified}
+          stored={message.content}
+        />
       ) : status === "redacted" || status === "error" ? (
         <p className="whitespace-pre-wrap">{message.content}</p>
       ) : (

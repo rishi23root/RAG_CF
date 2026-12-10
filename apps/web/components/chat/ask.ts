@@ -45,6 +45,7 @@ export async function streamAnswer(
           ...m,
           stage: STAGES[event.data.stage],
           content: regenerating ? "" : m.content,
+          citations: regenerating ? [] : m.citations,
         }));
         break;
       }

@@ -191,11 +191,12 @@ test("a partial answer marks only the listed sentences", async ({ page }) => {
   await fakeStream(page);
   await openChat(page);
   await ask(page, "Tell me about the fee.");
-  await push(page, status("answering"), token("First attempt."));
-  await expect(log(page).getByText("First attempt.")).toBeVisible();
-  // A second `answering` stage means the answer is regenerated.
+  await push(page, status("answering"), token("First attempt [1]."), citations(citation(1)));
+  await expect(log(page).getByText("First attempt")).toBeVisible();
+  // A second `answering` stage means the answer is regenerated: draft and sources are dropped.
   await push(page, status("answering"), token("The fee is 20 [1]. The sky is green."));
-  await expect(log(page).getByText("First attempt.")).toHaveCount(0);
+  await expect(log(page).getByText("First attempt")).toHaveCount(0);
+  await expect(log(page).getByRole("button", { name: "Source 1: Handbook" })).toHaveCount(0);
   await push(
     page,
     citations(citation(1)),
@@ -440,6 +441,10 @@ test("history renders, and a conversation can be renamed and deleted", async ({ 
             citations: [{ n: "bad" }, citation(1), citation(2), citation(3), citation(4)],
           }),
           message("a2", "assistant", { content: "The fee is 20 [1].", citations: [citation(1)] }),
+          message("a3", "assistant", {
+            status: "refused",
+            content: "I found related passages but couldn't verify an answer.",
+          }),
         ],
       },
     }),
@@ -452,6 +457,12 @@ test("history renders, and a conversation can be renamed and deleted", async ({ 
   await expect(log(page).getByRole("listitem")).toHaveCount(3);
   await expect(log(page).getByRole("button", { name: "Source 1: Handbook" })).toBeVisible();
   await expect(log(page).getByText("Supported", { exact: true })).toHaveCount(1);
+  // The saved wording survives a reload (FR-41).
+  await expect(
+    log(page).getByRole("heading", {
+      name: "I found related passages but couldn't verify an answer.",
+    }),
+  ).toBeVisible();
 
   const title = `Notes ${uniqueTag()}`;
   const headers = origin(page);
