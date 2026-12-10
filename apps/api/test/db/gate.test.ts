@@ -308,7 +308,8 @@ describe("retrieveEvidence gate", () => {
     expect(result).toEqual({ status: "ok", decision: "refuse", sources: [] });
   });
 
-  it("keeps at most 8 sources, none below rerankMin, from several documents", async () => {
+  /** Three documents of eight chunks each, all candidates for one question. */
+  async function seedThreeDocuments(): Promise<{ ctx: Ctx; store: RecordingVectorStore }> {
     const ctx = await seedCtx();
     const sourceId = await seedSource(ctx);
     const store = new RecordingVectorStore();
@@ -318,16 +319,55 @@ describe("retrieveEvidence gate", () => {
       ]);
       store.ids.push(...doc.versions[0]!.chunkIds);
     }
-    const reranker = new ScriptedReranker((_q, _p, index) => 0.95 - index * 0.04);
+    return { ctx, store };
+  }
+
+  it("keeps at most 8 sources when more than 8 reach rerankMin, and drops those below it", async () => {
+    const { ctx, store } = await seedThreeDocuments();
+    // Scores fall by 0.06 a step from 0.95: the first 13 reach rerankMin (0.2), the rest do not.
+    const reranker = new ScriptedReranker((_q, _p, index) => 0.95 - index * 0.06);
 
     const result = okResult(await retrieveEvidence(ctx, depsFor(store, reranker), { question: "What is the policy clause?" }));
 
-    expect(reranker.calls[0]!.passages.length).toBeGreaterThan(8);
+    expect(reranker.calls[0]!.passages.length).toBeGreaterThan(13);
     expect(result.sources).toHaveLength(8);
     for (const source of result.sources) expect(source.rerankScore).toBeGreaterThanOrEqual(thresholds.rerankMin);
     const scores = result.sources.map((s) => s.rerankScore);
     expect([...scores].sort((a, b) => b - a)).toEqual(scores);
     expect(result.decision).toBe("answer");
+  });
+
+  it("keeps only the candidates at or above rerankMin when there are fewer than 8", async () => {
+    const { ctx, store } = await seedThreeDocuments();
+    // Five candidates reach rerankMin; the rest score 0.1, below it.
+    const scores = [0.9, 0.8, 0.7, 0.6, 0.5];
+    const reranker = new ScriptedReranker((_q, _p, index) => scores[index] ?? 0.1);
+
+    const result = okResult(await retrieveEvidence(ctx, depsFor(store, reranker), { question: "What is the policy clause?" }));
+
+    expect(reranker.calls[0]!.passages.length).toBeGreaterThan(scores.length);
+    expect(result.sources.map((s) => s.rerankScore)).toEqual(scores);
+    expect(result.decision).toBe("answer");
+  });
+
+  it("refuses when the rare code exists only in a document outside documentIds, in the same workspace", async () => {
+    const { ctx, store, doc } = await seedFixture();
+    const sourceId = await seedSource(ctx);
+    const outside = await seedDocument(ctx, sourceId, [
+      { chunks: [{ text: "ZX7741 covers shipping for another document." }] },
+    ]);
+    store.ids = [...store.ids, outside.versions[0]!.chunkIds[0]!];
+    const deps = depsFor(store, shareReranker());
+    const question = "What does ZX7741 cover for shipping?";
+
+    const scoped = okResult(await retrieveEvidence(ctx, deps, { question, documentIds: [doc.documentId] }));
+    expect(scoped.decision).toBe("refuse");
+    expect(scoped.sources.map((s) => s.documentId)).not.toContain(outside.documentId);
+
+    // Control: without the scope the other document is in the evidence, so the scope is what blocked it.
+    const unscoped = okResult(await retrieveEvidence(ctx, deps, { question }));
+    expect(unscoped.decision).toBe("low");
+    expect(unscoped.sources.map((s) => s.documentId)).toContain(outside.documentId);
   });
 
   it("sends the context prefix with the text to the reranker", async () => {

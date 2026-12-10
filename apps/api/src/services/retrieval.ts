@@ -199,7 +199,7 @@ function passageOf(chunk: RetrievedChunk): string {
 
 /**
  * Retrieves candidates, reranks them, keeps the best and decides whether the evidence may be answered (FR-39).
- * Nothing here calls the LLM: a refuse or low decision is final before any generation.
+ * Nothing here calls the LLM. On `refuse` the caller must not call it; `low` is still generated, with a low-confidence banner.
  */
 export async function retrieveEvidence(ctx: Ctx, deps: EvidenceDeps, input: RetrievalInput): Promise<EvidenceResult> {
   const started = Date.now();

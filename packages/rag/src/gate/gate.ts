@@ -1,9 +1,9 @@
-// Evidence gate (SRS 6.6, FR-39). Pure: it decides from rerank scores whether the evidence may be sent to the LLM.
+// Evidence gate (SRS 6.7, FR-39). Pure: it decides from rerank scores whether the evidence may be sent to the LLM.
 // The thresholds come from env (T_REFUSE, T_ANSWER, RERANK_MIN); nothing here hardcodes one.
 
 export const GATE_LIMITS = { rerankKeep: 8 } as const;
 
-/** Sources that must reach refuse before a top score at refuse is trusted (a single strong hit is not enough). */
+/** Sources at or above refuse that make a top score below answer good enough to answer. */
 const MIN_SUPPORTING_SOURCES = 2;
 
 export type GateDecision = "refuse" | "answer" | "low";
