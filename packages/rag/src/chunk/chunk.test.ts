@@ -102,6 +102,21 @@ describe("chunkBlocks: a last sentence too long to overlap", () => {
     },
   );
 
+  it("fills a short overlap with the tail of the sentence before", () => {
+    const lengths = [118, 118, 93, 118, 5, 100, 100];
+    const text = lengths.map((t, i) => `S${i + 1} ${"w ".repeat(2 * t - 2)}x. `).join("");
+    const chunks = chunkBlocks([page(1, [para(text)])], { title: "Guide" });
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) expect(c.tokenCount).toBeLessThanOrEqual(MAX);
+    for (let i = 0; i + 1 < chunks.length; i += 1) {
+      const prev = chunks[i]!.text;
+      const shared = sharedTail(prev, chunks[i + 1]!.text);
+      expect(tokens(shared)).toBeGreaterThanOrEqual(60);
+      expect(tokens(shared)).toBeLessThanOrEqual(120);
+      expect(/\s/.test(prev.charAt(prev.length - shared.length - 1))).toBe(true);
+    }
+  });
+
   it("shares a tail when the last sentence ends in a 600-character word", () => {
     const text = Array.from(
       { length: 4 },

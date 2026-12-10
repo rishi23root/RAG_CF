@@ -93,14 +93,16 @@ function tailOf(text: string): string {
 
 /** The trailing units of an emitted chunk that start the next one; never the whole chunk. */
 function overlapOf(units: Unit[]): Unit[] {
-  const last = units.at(-1);
-  if (last && tokens(last.text) > OVERLAP_MAX) return [{ ...last, sep: "", text: tailOf(last.text) }];
   const taken: Unit[] = [];
   let total = 0;
-  for (const unit of units.slice(1).reverse()) {
-    if (total >= OVERLAP) break;
+  for (let i = units.length - 1; i >= 0 && total < OVERLAP; i -= 1) {
+    const unit = units[i]!;
     const size = tokens(unit.text);
-    if (total + size > OVERLAP_MAX) break;
+    if (total + size > OVERLAP_MAX) {
+      taken.unshift({ ...unit, text: tailOf(unit.text) });
+      break;
+    }
+    if (i === 0) break;
     total += size;
     taken.unshift(unit);
   }
