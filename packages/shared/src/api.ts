@@ -22,6 +22,13 @@ export const MeResponseSchema = z.object({
 export type MeResponse = z.infer<typeof MeResponseSchema>;
 
 export const ApiErrorSchema = z.object({
-  error: z.object({ code: z.string(), message: z.string(), requestId: z.string() }),
+  error: z.object({ code: z.string(), message: z.string(), requestId: z.string(), documentId: z.string().optional() }),
 });
 export type ApiError = z.infer<typeof ApiErrorSchema>;
+
+export const UploadResponseSchema = z.object({
+  documentId: z.string(),
+  versionId: z.string(),
+  versionNo: z.number().int().positive(),
+});
+export type UploadResponse = z.infer<typeof UploadResponseSchema>;
