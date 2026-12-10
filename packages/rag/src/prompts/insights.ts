@@ -7,6 +7,8 @@ export const INSIGHT_LIMITS = {
   reservedTokens: 600,
   maxKeyFacts: 8,
   maxQuestions: 5,
+  /** Questions checked through retrieval, in the order the model gave them. */
+  candidateQuestions: 10,
   maxOutline: 30,
 } as const;
 

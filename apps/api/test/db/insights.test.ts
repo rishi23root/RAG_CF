@@ -88,8 +88,11 @@ class ScriptedChat implements ChatModel {
 /** Scores every passage 0.9, or 0.05 when the query contains UNRELATED. */
 class KeywordReranker implements Reranker {
   readonly model = "fake-rerank";
+  /** How many times the reranker was called. */
+  calls = 0;
 
   async rerank(query: string, passages: string[]): Promise<{ index: number; score: number }[]> {
+    this.calls += 1;
     const score = query.toLowerCase().includes(UNRELATED) ? 0.05 : 0.9;
     return passages.map((_, index) => ({ index, score }));
   }
@@ -147,8 +150,8 @@ function installModels(chat: ChatModel): void {
   setInsightModelsForTests(() => ({ chat, reranker: new KeywordReranker(), thresholds: THRESHOLDS }));
 }
 
-function depsFor(chat: ChatModel): InsightDeps {
-  return { chat, reranker: new KeywordReranker(), thresholds: THRESHOLDS, embedder, vectors };
+function depsFor(chat: ChatModel, reranker: Reranker = new KeywordReranker()): InsightDeps {
+  return { chat, reranker, thresholds: THRESHOLDS, embedder, vectors };
 }
 
 function ctxOf(user: User): Ctx {
@@ -339,6 +342,42 @@ describe("document insights", { timeout: 90_000 }, () => {
     expect(during).toEqual([
       { status: "pending", summary: null, outline_json: null, key_facts_json: null, questions_json: null },
     ]);
+  });
+
+  it("checks at most ten candidate questions", async () => {
+    const user = await newUser();
+    const up = await readyDocument(user, new ScriptedChat(replyWith(GOOD_PARTS)));
+    // Every candidate matches document words, so retrieval runs, and every one scores below the threshold.
+    const questions = Array.from({ length: 50 }, (_, i) => `Where does ${UNRELATED} pick accuracy stand, round ${i}?`);
+    const reranker = new KeywordReranker();
+    const chat = new ScriptedChat(() => JSON.stringify({ summary: SUMMARY, outline: [], keyFacts: [], questions }));
+
+    const outcome = await generateInsights(ctxOf(user), depsFor(chat, reranker), {
+      documentId: up.documentId,
+      versionId: up.versionId,
+    });
+
+    expect(outcome).toBe("ready");
+    expect(reranker.calls).toBeLessThanOrEqual(10);
+    expect(reranker.calls).toBeGreaterThan(0);
+    const stored = await insightRowsOf(up.versionId);
+    expect(JSON.parse(stored[0]?.questions_json ?? "null")).toEqual([]);
+  });
+
+  it("saves nothing for a failed run when the version is replaced while the model is thinking", async () => {
+    const user = await newUser();
+    const up = await readyDocument(user, new ScriptedChat(() => "not json"));
+    expect((await insightRowsOf(up.versionId))[0]?.status).toBe("failed");
+
+    const thinking = new ScriptedChat(async () => {
+      // The document stops pointing at this version while the model runs.
+      await env.DB.prepare("UPDATE documents SET active_version_id = NULL WHERE id = ?").bind(up.documentId).run();
+      return "not json";
+    });
+    const outcome = await generateInsights(ctxOf(user), depsFor(thinking), { documentId: up.documentId, versionId: up.versionId });
+
+    expect(outcome).toBe("skipped");
+    expect(await insightRowsOf(up.versionId)).toEqual([]);
   });
 
   it("skips another workspace's ctx without calling the model or changing the row", async () => {

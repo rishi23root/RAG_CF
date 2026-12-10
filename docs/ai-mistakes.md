@@ -25,3 +25,9 @@ Places where an AI suggestion was wrong: what it suggested, how it was caught, t
 - **Suggested:** the built viewer scrolled to the highlight in `onRenderSuccess`, which reports the canvas, not the text layer that holds the highlight.
 - **Caught:** review of the diff, checked against the `react-pdf` source.
 - **Fix:** scroll in `onRenderTextLayerSuccess`.
+
+## 11 Dec 2026: unbounded question checks and a failed row for a replaced version (T-13)
+
+- **Suggested:** the plan and first build checked every question the model returned, and saved `failed` without checking that the version was still active.
+- **Caught:** review, by probes: 300 candidates made 300 retrieval rounds, and an invalid reply for a replaced version left a `failed` row.
+- **Fix:** check at most 10 candidates, and run the active-version check before saving either outcome.

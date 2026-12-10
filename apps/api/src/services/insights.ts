@@ -113,7 +113,7 @@ async function isCurrent(ctx: Ctx, target: InsightTarget): Promise<boolean> {
 }
 
 /**
- * Asks each candidate question through retrieval and keeps the ones the document answers with
+ * Asks the first candidate questions through retrieval and keeps the ones the document answers with
  * enough confidence. Stops at the limit; the threshold is the answer threshold, as for chat.
  */
 async function answerableQuestions(
@@ -124,7 +124,7 @@ async function answerableQuestions(
 ): Promise<string[]> {
   const kept: string[] = [];
   const seen = new Set<string>();
-  for (const candidate of candidates) {
+  for (const candidate of candidates.slice(0, INSIGHT_LIMITS.candidateQuestions)) {
     if (kept.length >= INSIGHT_LIMITS.maxQuestions) break;
     const question = candidate.trim();
     if (question.length === 0 || question.length > MAX_QUESTION_CHARS) continue;
@@ -214,15 +214,15 @@ async function run(ctx: Ctx, deps: InsightDeps, target: InsightTarget): Promise<
     // The message of the error is never logged: it may carry document text.
     content = null;
   }
-  if (content === null) {
-    await markInsightsFailed(ctx, target.versionId);
-    return { outcome: "failed", facts: 0 };
-  }
 
-  // The version may have been replaced or deleted while the model ran. Then nothing is saved.
+  // The version may have been replaced or deleted while the model ran. Then nothing is saved, not even a failure.
   if (!(await isCurrent(ctx, target))) {
     await deleteInsight(ctx, target.versionId);
     return skipped;
+  }
+  if (content === null) {
+    await markInsightsFailed(ctx, target.versionId);
+    return { outcome: "failed", facts: 0 };
   }
   await updateInsight(ctx, target.versionId, {
     status: "ready",

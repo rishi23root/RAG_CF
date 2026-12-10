@@ -57,6 +57,23 @@ describe("selectInsightChunks", () => {
   });
 });
 
+describe("selectInsightChunks, measured in the messages", () => {
+  it("keeps the whole prompt within the token budget, counted in characters", () => {
+    // Each chunk's text is four characters per token, and most chunks have a heading.
+    const chunks = Array.from({ length: 120 }, (_, i) =>
+      chunk(i, {
+        tokenCount: 500,
+        headingPath: `Section ${i} > Part ${i % 7}`,
+        text: "x".repeat(500 * 4),
+        kind: i % 25 === 3 ? "table" : "text",
+      }),
+    );
+    const messages = buildInsightMessages(selectInsightChunks(chunks));
+    const characters = messages.reduce((sum, m) => sum + m.content.length, 0);
+    expect(Math.ceil(characters / 4)).toBeLessThanOrEqual(INSIGHT_LIMITS.maxPromptTokens);
+  });
+});
+
 describe("buildInsightMessages", () => {
   it("labels each excerpt with its number, page, table kind and heading", () => {
     const messages = buildInsightMessages([
