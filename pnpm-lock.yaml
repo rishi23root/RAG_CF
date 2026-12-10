@@ -221,6 +221,9 @@ importers:
 
   apps/api:
     dependencies:
+      '@docchat/connectors':
+        specifier: workspace:*
+        version: link:../../packages/connectors
       '@docchat/providers':
         specifier: workspace:*
         version: link:../../packages/providers
@@ -324,7 +327,14 @@ importers:
         version: 6.0.3
 
   packages/connectors:
+    dependencies:
+      zod:
+        specifier: 4.6.7
+        version: 4.6.7
     devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
       typescript:
         specifier: 6.0.3
         version: 6.0.3
