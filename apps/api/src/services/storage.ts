@@ -2,8 +2,16 @@
 import { env } from "cloudflare:workers";
 import type { Ctx } from "../db/types";
 
+export function versionPrefix(ctx: Ctx, documentId: string, versionId: string): string {
+  return `ws/${ctx.workspaceId}/doc/${documentId}/v/${versionId}/`;
+}
+
 export function originalKey(ctx: Ctx, documentId: string, versionId: string): string {
-  return `ws/${ctx.workspaceId}/doc/${documentId}/v/${versionId}/original`;
+  return versionPrefix(ctx, documentId, versionId) + "original";
+}
+
+export function tmpKey(ctx: Ctx, documentId: string, versionId: string, name: string): string {
+  return versionPrefix(ctx, documentId, versionId) + "tmp/" + name;
 }
 
 export async function putOriginal(key: string, bytes: Uint8Array, meta: { sha256: string; mime: string }) {
@@ -16,4 +24,30 @@ export function getOriginal(key: string): Promise<R2ObjectBody | null> {
 
 export function deleteOriginal(key: string): Promise<void> {
   return env.FILES.delete(key);
+}
+
+export async function putJson(key: string, value: unknown): Promise<void> {
+  await env.FILES.put(key, JSON.stringify(value), { httpMetadata: { contentType: "application/json" } });
+}
+
+export async function getJson(key: string): Promise<unknown | null> {
+  const object = await env.FILES.get(key);
+  if (!object) return null;
+  return object.json<unknown>();
+}
+
+/** Deletes every object under the prefix, page by page. Returns how many were deleted. */
+export async function deletePrefix(prefix: string): Promise<number> {
+  let deleted = 0;
+  let cursor: string | undefined;
+  do {
+    const page = await env.FILES.list({ prefix, cursor });
+    const keys = page.objects.map((object) => object.key);
+    if (keys.length > 0) {
+      await env.FILES.delete(keys);
+      deleted += keys.length;
+    }
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor !== undefined);
+  return deleted;
 }

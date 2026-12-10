@@ -218,6 +218,12 @@ importers:
 
   apps/api:
     dependencies:
+      '@docchat/providers':
+        specifier: workspace:*
+        version: link:../../packages/providers
+      '@docchat/rag':
+        specifier: workspace:*
+        version: link:../../packages/rag
       '@docchat/shared':
         specifier: workspace:*
         version: link:../../packages/shared

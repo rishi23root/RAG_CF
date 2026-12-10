@@ -1,3 +1,4 @@
+import { INGEST_LIMITS } from "@docchat/shared";
 import { newId } from "../../lib/ids";
 import {
   deleteScoped,
@@ -14,6 +15,7 @@ export async function insertChunks(
   ctx: Ctx,
   versionId: string,
   chunks: Array<{
+    id?: string;
     ordinal: number;
     kind: ChunkRow["kind"];
     text: string;
@@ -28,7 +30,7 @@ export async function insertChunks(
   if (!version || chunks.length === 0) return [];
 
   const rows: Array<Omit<ChunkRow, "rowid">> = chunks.map((c) => ({
-    id: newId(),
+    id: c.id ?? newId(),
     workspace_id: ctx.workspaceId,
     document_id: version.document_id,
     version_id: version.id,
@@ -42,13 +44,20 @@ export async function insertChunks(
     token_count: c.token_count,
   }));
 
-  const statements = rows.map((row) => {
-    const { workspace_id: _workspaceId, ...values } = row;
-    return insertStatement(ctx, "chunks", values, { table: "document_versions", id: version.id });
-  });
-  // A guarded insert writes nothing if the version went away after the read above; report only rows that were stored.
-  const results = await db().batch(statements);
-  return rows.filter((_row, i) => (results[i]?.meta.changes ?? 0) > 0);
+  // Groups keep each D1 batch small. A guarded insert writes nothing if the version went away after the read above; report only rows that were stored.
+  const stored: Array<Omit<ChunkRow, "rowid">> = [];
+  for (let start = 0; start < rows.length; start += INGEST_LIMITS.insertBatch) {
+    const group = rows.slice(start, start + INGEST_LIMITS.insertBatch);
+    const statements = group.map((row) => {
+      const { workspace_id: _workspaceId, ...values } = row;
+      return insertStatement(ctx, "chunks", values, { table: "document_versions", id: version.id });
+    });
+    const results = await db().batch(statements);
+    group.forEach((row, i) => {
+      if ((results[i]?.meta.changes ?? 0) > 0) stored.push(row);
+    });
+  }
+  return stored;
 }
 
 export function getChunk(ctx: Ctx, id: string): Promise<ChunkRow | null> {
