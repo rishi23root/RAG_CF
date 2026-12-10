@@ -20,3 +20,4 @@
 
 - No pdf.js character maps or standard fonts are served. Some PDFs with fonts that are not embedded may get no highlight; the page and the snippet still show.
 - The standard pdf.js build is used, not the legacy one for older browsers.
+- `pdfjs-dist` in `apps/web/package.json` must equal the version `react-pdf` depends on (6.5.438 today). The table browser test fails if they differ.

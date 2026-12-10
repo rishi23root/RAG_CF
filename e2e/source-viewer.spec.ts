@@ -218,6 +218,10 @@ test("a table citation opens the cited PDF page with the row highlighted", async
   await expect(dialog.locator(".textLayer mark").first()).toBeInViewport();
   expect(foreign).toEqual([]);
   await page.setViewportSize({ width: 1280, height: 720 });
+  // The table, the header and the page are seen from the top of the panel.
+  await dialog.evaluate((el) => {
+    el.scrollTop = 0;
+  });
   if (shot("table-highlight.png")) {
     await page.screenshot({ path: shot("table-highlight.png"), fullPage: true });
   }
@@ -384,6 +388,16 @@ test("on a desktop Escape closes the side panel and focus returns to the chip", 
   const dialog = page.getByRole("dialog", { name: "Handbook" });
   await expect(dialog).toBeVisible();
   expect(await dialog.evaluate((el) => el.matches(":modal"))).toBe(false);
+  // The chat sits beside the panel, not under it, at desktop widths.
+  for (const width of [1280, 1024]) {
+    await page.setViewportSize({ width, height: 720 });
+    const panel = await dialog.boundingBox();
+    const question = await page.getByRole("textbox", { name: "Question" }).boundingBox();
+    const ask = await page.getByRole("button", { name: "Ask" }).boundingBox();
+    expect(panel && question && ask).toBeTruthy();
+    expect(question!.x + question!.width).toBeLessThanOrEqual(panel!.x);
+    expect(ask!.x + ask!.width).toBeLessThanOrEqual(panel!.x);
+  }
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
   await expect(chip).toBeFocused();

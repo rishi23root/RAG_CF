@@ -226,11 +226,6 @@ const cases: IsolationCase[] = [
   { name: "getChunk", kind: "read", run: (ctx, a) => chunks.getChunk(ctx, a.chunkIds[0] ?? "") },
   { name: "listChunks", kind: "read", run: (ctx, a) => chunks.listChunks(ctx, a.versionId) },
   {
-    name: "getDocumentChunk",
-    kind: "read",
-    run: (ctx, a) => chunks.getDocumentChunk(ctx, a.documentId, a.chunkIds[0] ?? ""),
-  },
-  {
     name: "deleteChunksByVersion",
     kind: "delete",
     run: (ctx, a) => chunks.deleteChunksByVersion(ctx, a.versionId),

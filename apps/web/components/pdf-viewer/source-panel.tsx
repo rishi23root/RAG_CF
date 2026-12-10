@@ -18,6 +18,7 @@ import type { Citation } from "@/components/chat/events";
 import { pageLabel } from "@/components/citations/pages";
 import { Button } from "@/components/ui/button";
 import { Passage } from "./passage";
+import "./source-panel.css";
 
 const PdfPage = dynamic(() => import("./pdf-page").then((m) => m.PdfPage), {
   ssr: false,
@@ -90,6 +91,7 @@ function SourcePanel({
   return (
     <dialog
       ref={dialog}
+      data-source-panel
       aria-labelledby={titleId}
       onKeyDown={(event) => {
         if (event.key !== "Escape") return;
@@ -100,7 +102,7 @@ function SourcePanel({
         event.preventDefault();
         onClose();
       }}
-      className="fixed inset-y-0 right-0 left-auto z-50 m-0 flex h-dvh max-h-none w-full max-w-full flex-col overflow-y-auto border-l bg-background p-4 text-foreground shadow-lg lg:w-[36rem]"
+      className="fixed inset-y-0 right-0 left-auto z-50 m-0 flex h-dvh max-h-none w-full max-w-full flex-col overflow-y-auto border-l bg-background p-4 text-foreground shadow-lg lg:w-[min(36rem,45vw)]"
     >
       <header className="mb-3 flex items-start justify-between gap-3">
         <h2 id={titleId} className="text-base font-semibold break-words">

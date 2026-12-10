@@ -27,7 +27,6 @@ export function CitationChip({ citation }: { citation: Citation }) {
       <button
         type="button"
         aria-label={`Source ${citation.n}: ${citation.title}`}
-        aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         className="mx-0.5 rounded border bg-secondary px-1 text-xs font-medium focus-visible:ring-[3px] focus-visible:ring-ring/50"

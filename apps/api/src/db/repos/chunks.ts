@@ -108,12 +108,3 @@ export function updateInsight(
 export function deleteInsight(ctx: Ctx, versionId: string): Promise<boolean> {
   return deleteScoped(ctx, "insights", { version_id: versionId });
 }
-
-export async function getDocumentChunk(
-  ctx: Ctx,
-  documentId: string,
-  chunkId: string,
-): Promise<ChunkRow | null> {
-  const rows = await listScoped<ChunkRow>(ctx, "chunks", { id: chunkId, document_id: documentId }, "ordinal");
-  return rows[0] ?? null;
-}

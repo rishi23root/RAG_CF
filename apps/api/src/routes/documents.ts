@@ -25,7 +25,7 @@ import {
   updateDocument,
   updateVersion,
 } from "../db/repos/documents";
-import { getDocumentChunk } from "../db/repos/chunks";
+import { getChunk } from "../db/repos/chunks";
 import { createSource, listSources } from "../db/repos/sources";
 import type { Ctx, DocumentRow, SourceRow, VersionRow } from "../db/types";
 import { newId } from "../lib/ids";
@@ -369,8 +369,8 @@ const getChunkHandler: RequestHandler = async (req, res, next) => {
     const ctx = requireCtx(req);
     const document = await getDocument(ctx, String(req.params.id));
     if (document?.state !== "active") throw notFound();
-    const chunk = await getDocumentChunk(ctx, document.id, String(req.params.chunkId));
-    if (!chunk) throw notFound();
+    const chunk = await getChunk(ctx, String(req.params.chunkId));
+    if (chunk?.document_id !== document.id) throw notFound();
     const body: ChunkResponse = ChunkResponseSchema.parse({
       chunk: {
         text: chunk.text,
