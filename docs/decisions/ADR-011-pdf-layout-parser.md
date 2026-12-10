@@ -37,6 +37,8 @@ Each of those rules compared the line with one neighbouring line by the x of its
 
 ## Consequences
 - A two-part running page header over a two-column table that lines up with both columns is taken for that table's header. Geometry cannot tell the two apart.
-- A two-cell line on one page only, at two of a table's columns, joins the table as its first row (the SRS run rule).
+- A two-cell line on one page only, at two of a table's columns, joins the table as its first row (the SRS run rule). When a repeated table header sits below such a line, that page's header is dropped too, because it is no longer the run's first row.
+- A table row repeated word for word at the same height on most pages, such as a fixed fee line, is a running line and is removed from the table body, as SRS 6.2.1 step 4 says. Its numbers cannot be cited.
+- A repeated header that wraps in two or more columns keeps only its first line. The wrap line has several cells, so it is not part of the header row, and as a running line it is dropped.
 - Heading levels, `Table N` numbers and running lines are computed over the pages given to one `buildLayout` call. A Workflow that lays out page windows separately (#18) must keep them stable across windows.
 - Layout rules are heuristics: unseen layouts fall back to plain paragraphs.
