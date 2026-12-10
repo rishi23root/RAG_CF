@@ -18,12 +18,13 @@ type TableBlock = Extract<Block, { type: "table" }>;
 type Raw = Omit<Chunk, "ordinal" | "contextPrefix" | "tokenCount">;
 type StackEntry = { level: number; text: string };
 
-/** One piece of text in the buffer: a sentence, a split piece of one, or a heading. */
+/** One piece of text in the buffer: a sentence, a heading, or a split piece of either. */
 interface Unit {
   text: string;
   page: number;
   sep: string;
   isHeading: boolean;
+  /** Set when the heading's whole text is its path entry, so the path keeps it while on the stack. */
   entry?: StackEntry;
   headingPath: string;
   ocr: boolean;
@@ -36,6 +37,7 @@ const OVERLAP_MAX = 120;
 const TABLE_GROUP_MAX = 600;
 const SENTENCE_MAX = MAX - OVERLAP_MAX;
 const CHARS_PER_TOKEN = 4;
+const LABEL_MAX = OVERLAP * CHARS_PER_TOKEN;
 const sentenceSegmenter = new Intl.Segmenter(undefined, { granularity: "sentence" });
 
 const tokens = (s: string): number => Math.ceil(s.length / CHARS_PER_TOKEN);
@@ -65,6 +67,8 @@ function splitLong(s: string): string[] {
   if (current) pieces.push(current);
   return pieces;
 }
+
+const fit = (s: string): string[] => (tokens(s) > SENTENCE_MAX ? splitLong(s) : [s]);
 
 /** The trailing units of an emitted chunk that start the next one; never the whole chunk. */
 function overlapOf(units: Unit[]): Unit[] {
@@ -138,16 +142,17 @@ export function chunkBlocks(pages: ChunkPage[], options: { title: string }): Chu
     });
   }
 
-  /** Size flush: the trailing headings move to the next chunk, and the chunk's tail becomes overlap. */
-  function flushSize(): void {
+  /**
+   * Size flush: trailing headings move to the next chunk while they fit there with `next`, and the
+   * chunk's tail becomes overlap.
+   */
+  function flushSize(next: Unit[] = []): void {
     const headings: Unit[] = [];
-    if (hasBody()) {
-      let last = buffer.at(-1);
-      while (buffer.length > overlapCount && last?.isHeading) {
-        headings.unshift(last);
-        buffer.pop();
-        last = buffer.at(-1);
-      }
+    let last = buffer.at(-1);
+    while (hasBody() && last?.isHeading && tokens(join([last, ...headings, ...next])) <= MAX) {
+      headings.unshift(last);
+      buffer.pop();
+      last = buffer.at(-1);
     }
     const overlap = overlapOf(buffer);
     emit(buffer, overlapCount);
@@ -172,7 +177,7 @@ export function chunkBlocks(pages: ChunkPage[], options: { title: string }): Chu
   }
 
   function add(unit: Unit): void {
-    if (buffer.length > overlapCount && tokens(join([...buffer, unit])) > MAX) flushSize();
+    if (buffer.length > overlapCount && tokens(join([...buffer, unit])) > MAX) flushSize([unit]);
     while (overlapCount > 0 && tokens(join([...buffer, unit])) > MAX) {
       buffer.shift();
       overlapCount -= 1;
@@ -186,35 +191,31 @@ export function chunkBlocks(pages: ChunkPage[], options: { title: string }): Chu
       if (block.type === "table") {
         closeBuffer(false);
         raw.push(...tableParts(block, currentPath()));
-      } else if (block.type === "heading" && tokens(block.text) <= OVERLAP) {
-        const entry: StackEntry = { level: block.level, text: block.text };
-        stack = [...stack.filter((h) => h.level < block.level), entry];
-        const unit: Unit = {
-          text: blockMarkdown(block),
-          page: page.page,
-          sep: "\n\n",
-          isHeading: true,
-          entry,
-          headingPath: currentPath(),
-          ocr: page.scanned,
-        };
-        if (block.level <= 2) {
-          closeBuffer(false);
-          buffer.push(unit);
-        } else {
-          add(unit);
-        }
       } else {
-        const pieces = [...sentenceSegmenter.segment(block.text)]
-          .map((s) => s.segment)
-          .flatMap((s) => (tokens(s) > SENTENCE_MAX ? splitLong(s) : [s]))
-          .filter((s) => s.trim() !== "");
+        const isHeading = block.type === "heading";
+        let entry: StackEntry | undefined;
+        if (isHeading) {
+          // A heading of any length is a boundary (level 1 or 2) and a path entry; a long one gets a
+          // shortened label while its full text goes into the chunk text like any other text.
+          const whole = block.text.length <= LABEL_MAX;
+          const label = whole ? block.text : `${splitLong(block.text)[0]?.trimEnd() ?? ""}…`;
+          const pushed: StackEntry = { level: block.level, text: label };
+          stack = [...stack.filter((h) => h.level < block.level), pushed];
+          if (whole) entry = pushed;
+          if (block.level <= 2) closeBuffer(false);
+        }
+        const pieces = isHeading
+          ? fit(blockMarkdown(block))
+          : [...sentenceSegmenter.segment(block.text)]
+              .flatMap((s) => fit(s.segment))
+              .filter((s) => s.trim() !== "");
         pieces.forEach((text, i) =>
           add({
             text,
             page: page.page,
             sep: i === 0 ? "\n\n" : "",
-            isHeading: false,
+            isHeading,
+            entry,
             headingPath: currentPath(),
             ocr: page.scanned,
           }),

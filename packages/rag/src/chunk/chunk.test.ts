@@ -79,16 +79,53 @@ describe("chunkBlocks: heading budget and text", () => {
     for (const c of chunks) expect(c.tokenCount).toBeLessThanOrEqual(MAX);
   });
 
-  it("treats a very long heading as body text", () => {
+  it("keeps a very long heading as a heading with a short label and all its words", () => {
     const words = Array.from({ length: 500 }, (_, i) => `term${i}`);
     const chunks = chunkBlocks([page(1, [heading(2, words.join(" "))])], { title: "Guide" });
     for (const c of chunks) {
       expect(c.tokenCount).toBeLessThanOrEqual(MAX);
-      expect(c.headingPath).toBe("");
-      expect(c.contextPrefix).toBe("Guide (page 1)");
+      expect(c.headingPath.startsWith("term0 term1")).toBe(true);
+      expect(tokens(c.headingPath)).toBeLessThanOrEqual(61);
     }
     const seen = new Set(chunks.flatMap((c) => c.text.split(/\s+/)));
     for (const w of words) expect(seen.has(w)).toBe(true);
+  });
+
+  it("budgets headings carried into the next chunk", () => {
+    const headings = Array.from({ length: 40 }, (_, i) => heading(3, `Heading ${i}`));
+    const long = `A${" word".repeat(455)}.`;
+    const chunks = chunkBlocks([page(1, [para("Short opening."), ...headings, para(long)])], {
+      title: "Guide",
+    });
+    for (const c of chunks) expect(c.tokenCount).toBeLessThanOrEqual(MAX);
+    const all = chunks.map((c) => c.text).join("\n");
+    for (let i = 0; i < 40; i += 1) expect(all).toContain(`### Heading ${i}\n`);
+  });
+
+  it("treats a long level 1 heading as a boundary and a path entry", () => {
+    const title = `Terms ${"and conditions of the plan ".repeat(9)}apply`;
+    expect(title.length).toBeGreaterThan(240);
+    const chunks = chunkBlocks(
+      [
+        page(1, [
+          heading(1, "Benefits"),
+          para("Benefits body text."),
+          heading(1, title),
+          para("Terms body text."),
+          table(FEE_ROWS.slice(0, 3), "Table: Fee schedule (page 1)"),
+        ]),
+      ],
+      { title: "Guide" },
+    );
+    const benefits = chunks.find((c) => c.text.includes("Benefits body"));
+    const terms = chunks.find((c) => c.text.includes("Terms body"));
+    expect(benefits).toBeDefined();
+    expect(benefits!.text).not.toContain("Terms");
+    expect(terms!.text).toContain(`# ${title}`);
+    expect(terms!.headingPath.startsWith("Terms and conditions")).toBe(true);
+    expect(terms!.headingPath.length).toBeLessThan(title.length);
+    const tableChunk = chunks.find((c) => c.kind === "table");
+    expect(tableChunk!.headingPath).toBe(terms!.headingPath);
   });
 
   it("never splits a surrogate pair in a long word", () => {
@@ -303,5 +340,72 @@ describe("chunkBlocks: ordering", () => {
     expect(chunks.map((c) => c.kind)).toEqual(["text", "table", "text"]);
     expect(chunks[0]!.text).toContain("First text.");
     expect(chunks[2]!.text).toContain("Last text.");
+  });
+});
+
+describe("chunkBlocks: generated documents", () => {
+  /** Small seeded generator (mulberry32) so every run sees the same documents. */
+  function rng(seed: number): () => number {
+    let a = seed;
+    return () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  it("keeps budgets, every word and level 1 and 2 boundaries over many mixes", () => {
+    for (let seed = 1; seed <= 300; seed += 1) {
+      const rand = rng(seed);
+      const int = (lo: number, hi: number): number => lo + Math.floor(rand() * (hi - lo + 1));
+      let counter = 0;
+      let sectionNo = 0;
+      const sectionOf = new Map<string, number>();
+      const words = (prefix: string, n: number): string =>
+        Array.from({ length: n }, () => {
+          const w = `${prefix}${counter++}`;
+          sectionOf.set(w, sectionNo);
+          return w;
+        }).join(" ");
+
+      const pages: ChunkPage[] = [];
+      for (let p = 1; p <= int(1, 3); p += 1) {
+        const blocks: Block[] = [];
+        for (let b = int(1, 20); b > 0; b -= 1) {
+          const pick = rand();
+          if (pick < 0.4) {
+            const level = int(1, 4);
+            if (level <= 2) sectionNo += 1;
+            blocks.push(heading(level, words("h", rand() < 0.7 ? int(1, 6) : int(40, 400))));
+          } else if (pick < 0.85) {
+            const count = int(1, 30);
+            const sentencesText = Array.from(
+              { length: count },
+              () => `${words("s", rand() < 0.9 ? int(3, 40) : int(100, 500))}.`,
+            );
+            blocks.push(para(sentencesText.join(" ")));
+          } else {
+            const rows = Array.from({ length: int(1, 8) }, () => [words("t", 1), words("t", 1)]);
+            blocks.push(table(rows, `Table: ${words("t", 2)} (page ${p})`, p));
+          }
+        }
+        pages.push(page(p, blocks));
+      }
+
+      const chunks = chunkBlocks(pages, { title: "Guide" });
+      expect(chunks.map((c) => c.ordinal)).toEqual(chunks.map((_, i) => i));
+      const seen = new Set<string>();
+      const mixed: number[] = [];
+      for (const c of chunks) {
+        if (c.kind !== "table") expect(c.tokenCount, `seed ${seed}`).toBeLessThanOrEqual(MAX);
+        const inText = c.text.match(/[hst]\d+/g) ?? [];
+        for (const w of [...inText, ...(c.headingPath.match(/[hst]\d+/g) ?? [])]) seen.add(w);
+        if (new Set(inText.map((w) => sectionOf.get(w))).size > 1) mixed.push(c.ordinal);
+      }
+      expect(mixed, `seed ${seed}: chunks mixing level 1 or 2 sections`).toEqual([]);
+      const missing = [...sectionOf.keys()].filter((w) => !seen.has(w));
+      expect(missing, `seed ${seed}`).toEqual([]);
+    }
   });
 });
