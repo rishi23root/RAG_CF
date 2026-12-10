@@ -160,11 +160,39 @@ export function createLocalVectorStore(bucket: R2Bucket): VectorStore {
 }
 
 const REWRITE_MARKER = "Last user question: ";
-const FIRST_SOURCE = /^\[1\] (\(.*?\)) (.*)$/m;
+const SOURCE_ONE = /(?:^|\n)\[1\] \(/;
+const NEXT_SOURCE = /\n\n\[\d+\] \(/;
+const LABEL = /^\[1\] \(.*?\) /;
+const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])\s+/;
+const SEPARATOR_OR_BLANK = /^[\s|:-]*$/;
+
+/** The text of source [1] in the answer prompt: everything after its label, up to the next source. */
+function firstSourceBody(user: string): string | null {
+  const start = user.search(SOURCE_ONE);
+  if (start < 0) return null;
+  const rest = user.slice(start).replace(/^\n/, "");
+  const end = rest.search(NEXT_SOURCE);
+  const block = end < 0 ? rest : rest.slice(0, end);
+  return block.replace(LABEL, "");
+}
 
 /**
- * Local-only chat model. It answers from the first source it is given (its first sentence, cited [1]),
- * returns the question as the rewrite, and says NOT_FOUND when there is no source. Deterministic, no network.
+ * The first sentence of the first line that is prose. Headings, table rows, separator rows and blank lines
+ * are skipped, and a list marker is removed before the line is read. Null when there is no prose.
+ */
+export function firstProseSentence(body: string): string | null {
+  for (const raw of body.split("\n")) {
+    const line = raw.replace(LIST_MARKER, "").trim();
+    if (line.startsWith("#") || line.startsWith("|") || SEPARATOR_OR_BLANK.test(line)) continue;
+    const sentence = line.split(/(?<=[.!?])\s/)[0] ?? line;
+    if (sentence.length > 0) return sentence;
+  }
+  return null;
+}
+
+/**
+ * Local-only chat model. It answers with the first prose sentence of source [1], cited [1]. The rewrite prompt
+ * gets the question back as the query. With no prose in source [1] it says NOT_FOUND. Deterministic, no network.
  */
 export class LocalSourceChatModel implements ChatModel {
   readonly model = "local-source-chat";
@@ -185,9 +213,8 @@ export class LocalSourceChatModel implements ChatModel {
       const at = user.lastIndexOf(REWRITE_MARKER);
       return (at >= 0 ? user.slice(at + REWRITE_MARKER.length) : user).trim();
     }
-    const source = FIRST_SOURCE.exec(user)?.[2]?.trim();
-    if (!source) return "NOT_FOUND";
-    const first = source.split(/(?<=[.!?])\s/)[0] ?? source;
-    return `${first} [1]`;
+    const body = firstSourceBody(user);
+    const sentence = body === null ? null : firstProseSentence(body);
+    return sentence === null ? "NOT_FOUND" : `${sentence} [1]`;
   }
 }
