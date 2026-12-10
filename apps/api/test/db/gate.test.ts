@@ -396,9 +396,12 @@ describe("retrieveEvidence gate", () => {
     expect(reranker.calls).toHaveLength(0);
   });
 
-  it("logs retrieval.gate with a numeric topScore and refused, and neither the question nor chunk text", async () => {
-    const { ctx, store } = await seedFixture();
-    const question = "What does BTCS3551 cover for shipping?";
+  /** Runs retrieveEvidence and returns the parsed retrieval.gate entry and every console.log line of the run. */
+  async function gateLog(
+    ctx: Ctx,
+    store: VectorStore,
+    question: string,
+  ): Promise<{ gate: Record<string, unknown> | undefined; lines: string[] }> {
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
     let lines: string[];
     try {
@@ -408,10 +411,17 @@ describe("retrieveEvidence gate", () => {
     } finally {
       spy.mockRestore();
     }
-
     const gate = lines
       .map((line) => JSON.parse(line) as Record<string, unknown>)
       .find((entry) => entry.event === "retrieval.gate");
+    return { gate, lines };
+  }
+
+  it("logs retrieval.gate with refused 0 for a low answer, and neither the question nor chunk text", async () => {
+    const { ctx, store } = await seedFixture();
+    const question = "What does BTCS3551 cover for shipping?";
+    const { gate, lines } = await gateLog(ctx, store, question);
+
     expect(gate).toBeDefined();
     expect(gate).toMatchObject({ event: "retrieval.gate", workspaceId: ctx.workspaceId, count: 2 });
     expect(typeof gate?.topScore).toBe("number");
@@ -420,6 +430,22 @@ describe("retrieveEvidence gate", () => {
     const everything = lines.join("\n");
     expect(everything).not.toContain(question);
     expect(everything).not.toContain("BTCS3551");
+    for (const text of FIXTURE) expect(everything).not.toContain(text);
+  });
+
+  it("logs retrieval.gate with refused 1 and a numeric topScore for a refusal, and no question or chunk text", async () => {
+    const { ctx, store } = await seedFixture();
+    const question = "What does ZX7741 cover for shipping?";
+    const { gate, lines } = await gateLog(ctx, store, question);
+
+    expect(gate).toMatchObject({ event: "retrieval.gate", workspaceId: ctx.workspaceId });
+    expect(gate?.refused).toBe(1);
+    expect(typeof gate?.topScore).toBe("number");
+    expect(gate?.topScore).toBeCloseTo(1 / 3);
+
+    const everything = lines.join("\n");
+    expect(everything).not.toContain(question);
+    expect(everything).not.toContain("ZX7741");
     for (const text of FIXTURE) expect(everything).not.toContain(text);
   });
 });

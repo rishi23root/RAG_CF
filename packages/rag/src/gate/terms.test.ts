@@ -26,15 +26,40 @@ describe("rareTerms", () => {
     expect(rareTerms("Who approved the Berlin office lease?")).toEqual(["Berlin"]);
   });
 
-  it("ignores a capitalised word that starts a sentence in the question", () => {
-    expect(rareTerms("Berlin rent is high. Who signed it?")).toEqual([]);
-    expect(rareTerms("Stop! Berlin is out.")).toEqual([]);
+  it("keeps a proper noun that starts a sentence", () => {
+    expect(rareTerms("Berlin rent is high. Who signed it?")).toEqual(["Berlin"]);
+    expect(rareTerms("Show it! Berlin is out.")).toEqual(["Berlin"]);
+  });
+
+  it("drops a common opening word at the start of a sentence", () => {
+    expect(rareTerms("What is the refund policy?")).toEqual([]);
+    expect(rareTerms("Summarise the report")).toEqual([]);
+    expect(rareTerms("Please list the fees")).toEqual([]);
+    expect(rareTerms("Is the fee fixed? The term too.")).toEqual([]);
+  });
+
+  it("drops a contraction at the start of a sentence, with either apostrophe", () => {
+    expect(rareTerms("Isn't it free?")).toEqual([]);
+    expect(rareTerms("Don’t they pay?")).toEqual([]);
+  });
+
+  it("keeps a possessive proper noun that opens a question", () => {
+    expect(rareTerms("Acme's fee is what?")).toEqual(["Acme"]);
+  });
+
+  it("keeps an ordinary word that opens a sentence and is not a common opener (a documented limit)", () => {
+    expect(rareTerms("Revenue grew in 2020.")).toEqual(["Revenue", "2020"]);
   });
 
   it("strips a possessive 's and a curly one, then classifies the stem", () => {
     expect(rareTerms("What is Acme's refund policy?")).toEqual(["Acme"]);
     expect(rareTerms("What is Acme’s policy?")).toEqual(["Acme"]);
     expect(rareTerms("Is BTCS3551's term fixed?")).toEqual(["BTCS3551"]);
+  });
+
+  it("does not treat words of a caseless script as all-caps terms", () => {
+    expect(rareTerms("ما هو سعر BTCS3551؟")).toEqual(["BTCS3551"]);
+    expect(rareTerms("מה המחיר של BTCS3551?")).toEqual(["BTCS3551"]);
   });
 
   it("never treats the pronoun I as rare", () => {

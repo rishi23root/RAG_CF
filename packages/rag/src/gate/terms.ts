@@ -9,12 +9,26 @@ const EDGE_NON_WORD = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
 const POSSESSIVE = /['’]s$/iu;
 const WORD_CHAR = /[\p{L}\p{N}]/u;
 const LETTER = /\p{L}/gu;
+const UPPER = /\p{Lu}/u;
 const LOWERCASE = /\p{Ll}/u;
 const NUMBER = /\p{N}/u;
 const STARTS_UPPER = /^\p{Lu}/u;
 const SENTENCE_END = /[.!?]$/u;
 const PRONOUN_I = /^I(?:['’]\p{L}+)?$/u;
+const CONTRACTION_END = /n['’]t$|['’](?:re|ve|ll|d|m)$/iu;
 const MIN_CAPS_LETTERS = 2;
+
+/** Words that may open a sentence without being a proper noun: question words, auxiliaries, pronouns, prepositions, request words. */
+const COMMON_OPENERS = new Set(
+  (
+    "what who whom whose which when where why how " +
+    "is are am was were be do does did has have had can could will would shall should may might must " +
+    "a an the this that these those any all each every some no my our your his her their its we you he she it they there here " +
+    "in on at for from of to with without by about after before during under over between if and or but so " +
+    "please tell show list give find explain summarise summarize compare describe name define check confirm count calculate " +
+    "according also then now just hi hello thanks yes ok"
+  ).split(" "),
+);
 
 /** The word with edge punctuation and a possessive 's removed, or null when nothing is left to match. */
 function stripWord(raw: string): string | null {
@@ -22,17 +36,22 @@ function stripWord(raw: string): string | null {
   return WORD_CHAR.test(word) ? word : null;
 }
 
+/**
+ * Rare unless it is the pronoun I, or it opens a sentence with a common opener or a contraction.
+ * Rule: a number; or two or more letters with an uppercase letter and no lowercase (caseless scripts have neither);
+ * or a capital that is not the pronoun I and not a common sentence opener (a mid-sentence capital is always rare).
+ */
 function isRare(word: string, atSentenceStart: boolean): boolean {
   if (NUMBER.test(word)) return true;
   const letters = word.match(LETTER)?.length ?? 0;
-  if (letters >= MIN_CAPS_LETTERS && !LOWERCASE.test(word)) return true;
-  return STARTS_UPPER.test(word) && !atSentenceStart && !PRONOUN_I.test(word);
+  if (letters >= MIN_CAPS_LETTERS && UPPER.test(word) && !LOWERCASE.test(word)) return true;
+  if (!STARTS_UPPER.test(word) || PRONOUN_I.test(word)) return false;
+  if (!atSentenceStart) return true;
+  return !(COMMON_OPENERS.has(word.toLowerCase()) || CONTRACTION_END.test(word));
 }
 
 /**
- * The question's rare terms, in order, first spelling kept, deduplicated case-insensitively.
- * A term is rare when it contains a number, or has two or more letters and no lowercase letter, or it starts with a
- * capital, is not the first word of a sentence and is not the pronoun I.
+ * The question's rare terms, in order, first spelling kept, deduplicated case-insensitively. See isRare for the rule.
  */
 export function rareTerms(question: string): string[] {
   const terms: string[] = [];
