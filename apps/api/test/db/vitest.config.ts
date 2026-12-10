@@ -13,6 +13,8 @@ export default defineConfig(async () => ({
       wrangler: { configPath: path.join(repoRoot, "wrangler.jsonc") },
       miniflare: {
         bindings: {
+          BETTER_AUTH_SECRET: "test-only-secret-0123456789abcdef0123456789abcdef",
+          TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",
           TEST_MIGRATIONS: await readD1Migrations(path.join(repoRoot, "apps/api/migrations")),
         },
       },

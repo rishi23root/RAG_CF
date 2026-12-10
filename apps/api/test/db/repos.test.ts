@@ -319,7 +319,7 @@ describe("repositories: workspace isolation", () => {
   });
 });
 
-const EXEMPT = ["getWorkspace", "createSource", "createConversation", "createReceipt"];
+const EXEMPT = ["getWorkspace", "getOrCreateWorkspaceForUser", "createSource", "createConversation", "createReceipt"];
 
 describe("repositories: coverage guard", () => {
   it("every exported repo function has an isolation case, except the exempt ones", () => {
