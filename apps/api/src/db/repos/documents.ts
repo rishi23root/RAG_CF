@@ -4,11 +4,11 @@ import type { Ctx, DocumentRow, VersionRow } from "../types";
 
 export async function createDocument(
   ctx: Ctx,
-  input: { source_id: string; title: string; mime: string; external_id?: string },
+  input: { id?: string; source_id: string; title: string; mime: string; external_id?: string },
 ): Promise<DocumentRow | null> {
   const now = Date.now();
   const row: DocumentRow = {
-    id: newId(),
+    id: input.id ?? newId(),
     workspace_id: ctx.workspaceId,
     source_id: input.source_id,
     external_id: input.external_id ?? null,
@@ -56,6 +56,7 @@ export function deleteDocument(ctx: Ctx, id: string): Promise<boolean> {
 export async function createVersion(
   ctx: Ctx,
   input: {
+    id?: string;
     document_id: string;
     version_no: number;
     filename: string;
@@ -66,7 +67,7 @@ export async function createVersion(
   },
 ): Promise<VersionRow | null> {
   const row: VersionRow = {
-    id: newId(),
+    id: input.id ?? newId(),
     workspace_id: ctx.workspaceId,
     document_id: input.document_id,
     version_no: input.version_no,
@@ -104,11 +105,12 @@ export function getVersion(ctx: Ctx, id: string): Promise<VersionRow | null> {
   return getScoped<VersionRow>(ctx, "document_versions", id);
 }
 
-export function listVersions(ctx: Ctx, documentId: string): Promise<VersionRow[]> {
+/** One document's versions, or every version in the workspace when no id is given. */
+export function listVersions(ctx: Ctx, documentId?: string): Promise<VersionRow[]> {
   return listScoped<VersionRow>(
     ctx,
     "document_versions",
-    { document_id: documentId },
+    documentId === undefined ? {} : { document_id: documentId },
     "version_no DESC",
   );
 }
