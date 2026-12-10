@@ -591,6 +591,87 @@ describe("POST /api/chat/:id/messages, requests", () => {
   });
 });
 
+const SHIPPING = "Shipping times apply to all orders within the continental region.";
+
+describe("POST /api/chat/:id/messages, verified citations", () => {
+  it("drops a marker that points at no source from a non-factual sentence, and still answers", async () => {
+    const acc = await account();
+    const reply = `${ANSWER_SENTENCE} [1] The sources do not state the fee [9].`;
+    useScene(acc, { chat: new ScriptedChat("test-chat", alwaysSay(reply)) });
+    const stream = await readStream(acc, QUESTION);
+
+    expect(namesOf(stream.events).at(-1)).toBe("done");
+    const verdict = lastVerdict(stream.events);
+    expect(verdict.status).toBe("answered");
+    expect(verdict.content).not.toContain("[9]");
+    const messages = await messagesOf(acc);
+    const assistant = messages.find((m) => m.role === "assistant");
+    expect(assistant).toMatchObject({ status: "answered" });
+    expect(assistant?.content).not.toContain("[9]");
+    expect(assistant?.content).toBe(`${ANSWER_SENTENCE} [1] The sources do not state the fee.`);
+  });
+
+  it("a partial answer renumbers citations by first use and reports the failed sentence", async () => {
+    const acc = await account();
+    const reply = `${SHIPPING} [2] ${ANSWER_SENTENCE} [1] Quantum flux capacitors are refundable entirely. [1]`;
+    useScene(acc, { chat: new ScriptedChat("test-chat", alwaysSay(reply)) });
+    const stream = await readStream(acc, QUESTION);
+
+    expect(scene.chat.streamRequests).toHaveLength(1);
+    const verdict = lastVerdict(stream.events);
+    expect(verdict.status).toBe("partial");
+    expect(verdict.unsupportedSentences).toEqual([2]);
+    // The failed sentence keeps its marker, renumbered with the rest, so the reader sees what it cited.
+    const final = `${SHIPPING} [1] ${ANSWER_SENTENCE} [2] Quantum flux capacitors are refundable entirely. [2]`;
+    expect(verdict.content).toBe(final);
+
+    const citationEvent = stream.events.find((e) => e.event === "citations");
+    if (!citationEvent || citationEvent.event !== "citations") throw new Error("no citations");
+    expect(citationEvent.data.citations.map((c) => [c.n, c.chunkId])).toEqual([
+      [1, acc.chunkIds[1]],
+      [2, acc.chunkIds[0]],
+    ]);
+
+    const messages = await messagesOf(acc);
+    expect(messages.find((m) => m.role === "assistant")).toMatchObject({
+      status: "partial",
+      content: final,
+      citations: citationEvent.data.citations,
+    });
+  });
+
+  it("a number invented inside a not-covered sentence is never answered, and at most two calls are made", async () => {
+    const acc = await account();
+    const reply = `${ANSWER_SENTENCE} [1] A fee of 950 euros applies, but the due date is not specified.`;
+    useScene(acc, { chat: new ScriptedChat("test-chat", alwaysSay(reply)) });
+    const stream = await readStream(acc, QUESTION);
+
+    expect(lastVerdict(stream.events).status).not.toBe("answered");
+    expect(lastVerdict(stream.events)).toMatchObject({ status: "refused", reason: "unverified" });
+    expect(scene.chat.streamRequests.length).toBeLessThanOrEqual(2);
+  });
+
+  it("a follow-up that the gate refuses calls no answering model, only the rewrite", async () => {
+    const acc = await account();
+    useScene(acc);
+    await readStream(acc, QUESTION);
+
+    // Every passage now scores below T_REFUSE, so the gate refuses the follow-up.
+    scene.reranker = new FixedReranker(0.15);
+    const chatStream = vi.spyOn(scene.chat, "stream");
+    const chatComplete = vi.spyOn(scene.chat, "complete");
+    const fallbackStream = vi.spyOn(scene.fallback, "stream");
+    const fallbackComplete = vi.spyOn(scene.fallback, "complete");
+    const stream = await readStream(acc, "And what about monthly plans?");
+
+    expect(fallbackComplete).toHaveBeenCalledTimes(1);
+    expect(chatStream).not.toHaveBeenCalled();
+    expect(chatComplete).not.toHaveBeenCalled();
+    expect(fallbackStream).not.toHaveBeenCalled();
+    expect(lastVerdict(stream.events)).toMatchObject({ status: "refused", content: GATE_TEXT });
+  });
+});
+
 describe("POST /api/chat/:id/messages, logging", () => {
   it("never logs the question or the answer", async () => {
     const acc = await account();

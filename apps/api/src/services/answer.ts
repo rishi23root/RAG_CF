@@ -18,6 +18,7 @@ import { newId } from "../lib/ids";
 import { log } from "../lib/log";
 import type { VectorStore } from "../lib/vectors";
 import * as conversations from "../db/repos/conversations";
+import * as messagesRepo from "../db/repos/messages";
 import { citationMeta, type CitationMeta } from "../db/repos/messages";
 import type { Ctx, MessageRow } from "../db/types";
 import { expandNeighbours, retrieveEvidence, type RetrievedChunk } from "./retrieval";
@@ -47,6 +48,8 @@ const GATE_TEXT = "I couldn't find this in your documents.";
 const UNVERIFIED_TEXT = "I found related passages but couldn't verify an answer.";
 const LLM_FAILED_TEXT = "The answer could not be generated. Try again.";
 const CLOSEST_PASSAGES = 3;
+/** Earlier messages the follow-up rewrite may read; the rewrite prompt itself keeps the last 8. */
+const HISTORY_MESSAGES = 8;
 const SNIPPET_CHARS = 300;
 
 /** A retrieved chunk with the title and version number that its citation shows. */
@@ -161,7 +164,7 @@ export async function answerQuestion(
   const requestId = input.requestId ?? newId();
   const { question } = input;
 
-  const prior = await conversations.listMessages(ctx, input.conversationId);
+  const prior = await messagesRepo.listRecentMessages(ctx, input.conversationId, HISTORY_MESSAGES);
   const saved = await conversations.createMessage(ctx, {
     conversation_id: input.conversationId,
     role: "user",
@@ -264,7 +267,9 @@ export async function answerQuestion(
     const neighbours = (await expandNeighbours(ctx, evidence.sources)).map((n) => n.chunk);
     const passages = await resolvePassages(ctx, [...evidence.sources, ...neighbours]);
     const promptSources = passages.map((p, i) => promptSourceOf(p, i + 1));
-    const topPassages = await resolvePassages(ctx, evidence.sources);
+    // The closest passages: the ranked sources among the passages, in their order.
+    const sourceIds = new Set(evidence.sources.map((s) => s.id));
+    const topPassages = passages.filter((p) => sourceIds.has(p.chunk.id));
 
     /** Streams one generation. Tokens are emitted as they arrive, outside the failure handling. */
     const generate = async (strict: boolean): Promise<{ text: string; model: string }> => {
@@ -320,12 +325,8 @@ export async function answerQuestion(
       }
     }
 
-    // Keep the markers of sentences that passed; renumber them 1..k by first use.
-    const keep = new Set<number>();
-    for (const sentence of verdict.sentences) {
-      if (sentence.problems.length === 0) for (const id of sentence.cited) keep.add(id);
-    }
-    const { text: final, order } = renumberCitations(answer.text, keep);
+    // Keep only the markers the verifier accepted (sentences that passed); renumber them 1..k by first use.
+    const { text: final, order } = renumberCitations(answer.text, new Set(verdict.kept));
     if (order.length === 0) {
       await refuse(UNVERIFIED_TEXT, topPassages, "unverified", answer.model);
       return { messageId: savedId };
