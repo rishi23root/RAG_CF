@@ -233,4 +233,66 @@ describe("auth", () => {
     expect(b.status).toBe(403);
     expect(((await b.json()) as { error: { code: string } }).error.code).toBe("BAD_ORIGIN");
   });
+
+  it("counts sign-in attempts atomically under concurrency", async () => {
+    const c = client();
+    const email = newEmail();
+    await signUp(c, email);
+    const results = await Promise.all(
+      Array.from({ length: 7 }, () =>
+        c.call("POST", "/api/auth/sign-in/email", { body: { email, password: "wrong-password-1" } }),
+      ),
+    );
+    const statuses = results.map((r) => r.status);
+    expect(statuses.filter((n) => n === 401).length).toBeLessThanOrEqual(3);
+    expect(statuses.filter((n) => n === 403).length).toBe(7 - statuses.filter((n) => n === 401).length);
+    const blocked = await c.call("POST", "/api/auth/sign-in/email", { body: { email, password: "correct-horse-1" } });
+    expect(blocked.status).toBe(403);
+    expect(JSON.stringify(await blocked.json())).toContain("TURNSTILE_REQUIRED");
+    const ok = await c.call("POST", "/api/auth/sign-in/email", {
+      body: { email, password: "correct-horse-1" },
+      cookie: await getPass(c),
+    });
+    expect(ok.status).toBe(200);
+    const again = await c.call("POST", "/api/auth/sign-in/email", { body: { email, password: "wrong-password-1" } });
+    expect(again.status).toBe(401);
+  });
+
+  it("stores attempt rows in Better Auth's date format", async () => {
+    const c = client();
+    const email = newEmail();
+    await signUp(c, email);
+    await c.call("POST", "/api/auth/sign-in/email", { body: { email, password: "wrong-password-1" } });
+    const row = await env.DB.prepare(
+      "SELECT expiresAt, createdAt FROM verification WHERE identifier LIKE 'signin-failures:%' ORDER BY createdAt DESC LIMIT 1",
+    ).first<{ expiresAt: string; createdAt: string }>();
+    expect(row?.expiresAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    const pass = await env.DB.prepare(
+      "SELECT expiresAt FROM verification WHERE identifier LIKE 'turnstile-pass:%' LIMIT 1",
+    ).first<{ expiresAt: string }>();
+    if (pass) expect(pass.expiresAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+  });
+
+  it("rate limits the turnstile route (11th per IP)", async () => {
+    const c = client();
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i++) {
+      statuses.push((await c.call("POST", "/api/auth-ext/turnstile", { body: { token: "t" } })).status);
+    }
+    expect(statuses[9]).toBe(200);
+    expect(statuses[10]).toBe(429);
+  });
+
+  it("refreshes an aging session cookie on /api/me", async () => {
+    const c = client();
+    const up = await signUp(c, newEmail());
+    const cookie = sessionCookie(up);
+    const future = new Date(Date.now() + 5 * 24 * 3600 * 1000).toISOString();
+    await env.DB.prepare("UPDATE session SET expiresAt = ?, updatedAt = ? WHERE token = ?")
+      .bind(future, new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString(), decodeURIComponent(cookie.split("=")[1]!.split(".")[0]!))
+      .run();
+    const me = await c.call("GET", "/api/me", { cookie });
+    expect(me.status).toBe(200);
+    expect(me.headers.getSetCookie().some((h) => h.includes("session_token"))).toBe(true);
+  });
 });

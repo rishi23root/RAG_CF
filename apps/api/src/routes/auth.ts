@@ -1,11 +1,11 @@
 import { env } from "cloudflare:workers";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { fromNodeHeaders, toNodeHandler } from "better-auth/node";
+import { toNodeHandler } from "better-auth/node";
 import { Router, type RequestHandler } from "express";
 import { z } from "zod";
 import { MeResponseSchema, type MeResponse } from "@docchat/shared";
-import { authDatabase } from "../db/auth-db";
+import { authDatabase, clearSignInAttempts, recordSignInAttempt } from "../db/auth-db";
 import { getOrCreateWorkspaceForUser, getWorkspace } from "../db/repos/workspaces";
 import { newId } from "../lib/ids";
 import { AppError } from "../middleware/error";
@@ -65,13 +65,8 @@ function createAuth() {
         } else if (ctx.path === "/sign-in/email") {
           const key = await failureKey(ctx.body);
           if (!key) return;
-          const row = await ctx.context.internalAdapter.findVerificationValue(key);
-          if (
-            row &&
-            new Date(row.expiresAt).getTime() > Date.now() &&
-            Number(row.value) >= FAILURE_LIMIT &&
-            !(await consumeTurnstilePass(ctx.headers))
-          ) {
+          const attempts = await recordSignInAttempt(key, FAILURE_WINDOW_MS);
+          if (attempts > FAILURE_LIMIT && !(await consumeTurnstilePass(ctx.headers))) {
             throw turnstileRequired();
           }
         }
@@ -81,23 +76,7 @@ function createAuth() {
         const key = await failureKey(ctx.body);
         if (!key) return;
         const returned: unknown = ctx.context.returned;
-        const adapter = ctx.context.internalAdapter;
-        if (returned instanceof APIError) {
-          if (returned.body?.code === "TURNSTILE_REQUIRED") return;
-          const row = await adapter.findVerificationValue(key);
-          if (row && new Date(row.expiresAt).getTime() > Date.now()) {
-            await adapter.updateVerificationByIdentifier(key, { value: String(Number(row.value) + 1) });
-          } else {
-            if (row) await adapter.deleteVerificationByIdentifier(key);
-            await adapter.createVerificationValue({
-              identifier: key,
-              value: "1",
-              expiresAt: new Date(Date.now() + FAILURE_WINDOW_MS),
-            });
-          }
-        } else {
-          await adapter.deleteVerificationByIdentifier(key);
-        }
+        if (!(returned instanceof APIError)) await clearSignInAttempts(key);
       }),
     },
   });
@@ -125,11 +104,11 @@ export const meRouter = Router();
 meRouter.get("/me", requireSession, async (req, res, next) => {
   try {
     const ctx = requireCtx(req);
-    const session = await getAuth().api.getSession({ headers: fromNodeHeaders(req.headers) });
+    const session = req.session;
     const workspace = await getWorkspace(ctx);
     if (!session || !workspace) throw new AppError("UNAUTHENTICATED", 401, "Sign in to continue.");
     const body: MeResponse = MeResponseSchema.parse({
-      user: { id: session.user.id, email: session.user.email, isDemo: session.user.is_demo === true },
+      user: { id: session.user.id, email: session.user.email, isDemo: session.user.isDemo },
       workspace: { id: workspace.id, name: workspace.name },
     });
     res.json(body);

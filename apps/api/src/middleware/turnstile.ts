@@ -13,7 +13,7 @@ export async function verifyTurnstileToken(token: string, ip?: string): Promise<
     form.set("secret", env.TURNSTILE_SECRET_KEY);
     form.set("response", token);
     if (ip) form.set("remoteip", ip);
-    const res = await fetch(SITEVERIFY_URL, { method: "POST", body: form });
+    const res = await fetch(SITEVERIFY_URL, { method: "POST", body: form, signal: AbortSignal.timeout(5000) });
     const parsed = SiteverifySchema.safeParse(await res.json());
     return parsed.success && parsed.data.success === true;
   } catch {
