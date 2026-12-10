@@ -1,0 +1,5 @@
+{
+  "extends": "../../../../tsconfig.base.json",
+  "compilerOptions": { "types": ["node", "@cloudflare/vitest-plugin/types"] },
+  "include": ["./*.ts", "../../../../packages/shared/src/cloudflare-env.d.ts"]
+}

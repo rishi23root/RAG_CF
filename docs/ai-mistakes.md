@@ -1,0 +1,15 @@
+# AI mistakes
+
+Places where an AI suggestion was wrong: what it suggested, how it was caught, the fix.
+
+## 10 Dec 2026: test package that no longer runs (T-04)
+
+- **Suggested:** the spec and the project rules named `@cloudflare/vitest-pool-workers` for integration tests.
+- **Caught:** a scratch test before any code was written. Its last release (0.23.0) supports Vitest 4 only and fails to start on the pinned Vitest 5.1.2.
+- **Fix:** use `@cloudflare/vitest-plugin`, the renamed package (ADR-010).
+
+## 10 Dec 2026: identifier check that rejected real columns (T-04)
+
+- **Suggested:** the plan for the SQL helper allowed identifiers matching `/^[a-z_]+$/`.
+- **Caught:** the repository tests. `r2_key` and `sha256` contain digits, so creating a version threw.
+- **Fix:** the pattern is `/^[a-z0-9_]+$/`.

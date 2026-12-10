@@ -11,3 +11,32 @@ export const LIMITS = {
   maxCrawlPages: 25,
   maxCrawlDepth: 2,
 } as const;
+
+/** File extensions the upload accepts (SRS FR-11). */
+export const ACCEPTED_EXTENSIONS = [
+  "pdf",
+  "docx",
+  "xlsx",
+  "xls",
+  "txt",
+  "md",
+  "markdown",
+  "csv",
+  "html",
+  "htm",
+] as const;
+
+/** The reason a picked file cannot be uploaded, or null when it can. */
+export function fileProblem(file: { name: string; size: number }): string | null {
+  const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+  if (
+    file.name.indexOf(".") === -1 ||
+    !(ACCEPTED_EXTENSIONS as readonly string[]).includes(extension)
+  ) {
+    return `"${file.name}" is not a supported type. Upload a PDF, DOCX, XLSX, XLS, TXT, MD, CSV or HTML file.`;
+  }
+  if (file.size === 0) return `"${file.name}" is empty.`;
+  if (file.size > LIMITS.maxFileBytes)
+    return `"${file.name}" is too large. The limit is 25 MB per file.`;
+  return null;
+}
