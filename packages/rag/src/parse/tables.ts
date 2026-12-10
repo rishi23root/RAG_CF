@@ -65,7 +65,6 @@ function mergeAnchors(values: number[]): number[] {
   return clusters.map((cluster) => cluster.reduce((sum, value) => sum + value, 0) / cluster.length);
 }
 
-/** The segments of a multi line whose x sits within the tolerance of an existing anchor. */
 /** A multi line joins a run when at least two of its segments sit at existing anchors. */
 function joinsRun(line: Line, anchors: number[]): boolean {
   return isMulti(line) && countAligned(line, anchors) >= MIN_ALIGNED_SEGMENTS;
@@ -227,4 +226,63 @@ export function splitUnits(lines: Line[]): Unit[] {
     index = run.end;
   }
   return units;
+}
+
+/** The lines of a table's first row: its first line and the single-segment lines that continue it. */
+function headerLines(table: TableDraft): Line[] {
+  const [first, ...rest] = table.lines;
+  if (!first) {
+    return [];
+  }
+  const lines = [first];
+  for (const line of rest) {
+    if (isMulti(line)) {
+      break;
+    }
+    lines.push(line);
+  }
+  return lines;
+}
+
+/** Filled cells of a row, leaving out the first column (row labels often have no header). */
+function filledAfterFirst(row: string[] | undefined): number {
+  return (row ?? []).slice(1).filter((cell) => cell !== "").length;
+}
+
+/**
+ * A table's first row is its header when, leaving out the first column, it fills at least as
+ * many cells as the row below it. A page header over only some of the table's columns does not.
+ */
+function hasHeaderRow(table: TableDraft): boolean {
+  return table.rows.length >= 2 && filledAfterFirst(table.rows[0]) >= filledAfterFirst(table.rows[1]);
+}
+
+/**
+ * Step 2b, after step 3 has found the page's tables: drops the page's running lines, except those
+ * that make up the header row of a table, as a table header repeated on every page does. A
+ * running line that opened a table run without being a header is dropped first and the page is
+ * read again, so the run then starts at the table's own header.
+ */
+export function dropRunningLines(lines: Line[], running: Set<Line>): Line[] {
+  let current = lines;
+  for (;;) {
+    if (!current.some((line) => running.has(line))) {
+      return current;
+    }
+    const opened = new Set<Line>();
+    const headers = new Set<Line>();
+    for (const unit of splitUnits(current)) {
+      if (unit.kind !== "table") {
+        continue;
+      }
+      const header = headerLines(unit.table).filter((line) => running.has(line));
+      for (const line of header) {
+        (hasHeaderRow(unit.table) ? headers : opened).add(line);
+      }
+    }
+    if (opened.size === 0) {
+      return current.filter((line) => !running.has(line) || headers.has(line));
+    }
+    current = current.filter((line) => !opened.has(line));
+  }
 }
