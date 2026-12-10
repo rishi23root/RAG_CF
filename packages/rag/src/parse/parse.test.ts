@@ -294,6 +294,59 @@ describe("buildLayout", () => {
     });
   });
 
+  it("removes a two-part running header that lines up with the outer columns of the table below it", () => {
+    const header = ["Date", "Reference", "Description", "Amount"];
+    const xs = [50, 140, 240, 450];
+    const pages: RawPage[] = [1, 2, 3].map((page) => {
+      const items: TextItem[] = [item("Project report", 50, 820), item("Confidential", 450, 820)];
+      header.forEach((cell, column) => items.push(item(cell, xs[column] ?? 0, 780)));
+      [1, 2, 3].forEach((row) => {
+        const n = (page - 1) * 3 + row;
+        const cells = [`2026-02-0${n}`, `TX-200${n}`, `Entry ${n}`, `${n}.00`];
+        cells.forEach((cell, column) => items.push(item(cell, xs[column] ?? 0, 780 - row * 16)));
+      });
+      return { page, width: 595, height: 842, scanned: false, items };
+    });
+
+    const built = buildLayout(pages);
+    const tables = tablesIn(allBlocks(built));
+
+    for (const page of built) {
+      expect(page.markdown).not.toContain("Project report");
+      expect(page.markdown).not.toContain("Confidential");
+    }
+    expect(tables).toHaveLength(1);
+    expect(tables[0]?.rows[0]).toEqual(header);
+    expect(tables[0]?.rows).toHaveLength(10);
+    expect(tables[0]?.page_end).toBe(3);
+    for (const row of tables[0]?.rows.slice(1) ?? []) {
+      expect(row).not.toEqual(header);
+    }
+  });
+
+  it("keeps a repeated table header when the row below it has an empty cell", () => {
+    const header = ["Date", "Reference", "Description", "Amount"];
+    const xs = [50, 140, 240, 450];
+    const pages: RawPage[] = [1, 2, 3].map((page) => {
+      const items: TextItem[] = [];
+      header.forEach((cell, column) => items.push(item(cell, xs[column] ?? 0, 800)));
+      // The first row under the header has no Description cell.
+      items.push(item(`2026-03-0${page}`, 50, 784), item(`TX-300${page}`, 140, 784), item(`${page}.00`, 450, 784));
+      [2, 3].forEach((row) => {
+        const cells = [`2026-03-1${row}`, `TX-30${page}${row}`, `Entry ${page}${row}`, `${row}.50`];
+        cells.forEach((cell, column) => items.push(item(cell, xs[column] ?? 0, 800 - row * 16)));
+      });
+      return { page, width: 595, height: 842, scanned: false, items };
+    });
+
+    const tables = tablesIn(allBlocks(buildLayout(pages)));
+
+    expect(tables).toHaveLength(1);
+    expect(tables[0]?.rows[0]).toEqual(header);
+    expect(tables[0]?.rows).toHaveLength(10);
+    expect(tables[0]?.rows[1]).toEqual(["2026-03-01", "TX-3001", "", "1.00"]);
+  });
+
   it("does not join a line with one aligned cell into a table run", () => {
     const page: RawPage = {
       page: 1,

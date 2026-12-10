@@ -19,8 +19,6 @@ const PAGE_NUMBER_PATTERNS: readonly RegExp[] = [
 const BOX_DECIMALS = 100;
 /** Column anchors closer than this many points are one column. */
 export const ANCHOR_TOL = 6;
-/** A running line is kept when a neighbour multi line has this many segments aligned with it. */
-const TABLE_NEIGHBOUR_SEGMENTS = 2;
 
 /** Text that sits at one x run. A line with 2 or more segments is a multi line. */
 export interface Segment {
@@ -191,8 +189,11 @@ function isEdgePageNumber(line: Line, height: number): boolean {
 }
 
 /**
- * A running line that is a table row (a multi line with a neighbouring multi line aligned to it,
- * as a repeated table header is) is kept. Neighbours are read from the page's lines before step 2.
+ * A running line that is a table row is kept, as a table header repeated on every page is.
+ * It is one when every cell of the multi line directly before or after it sits under one of
+ * its own cells. A page header that only shares some columns of the table below it is not:
+ * that table's rows have cells it has none for. Neighbours are read from the page's lines
+ * before step 2.
  */
 function isTableRow(lines: Line[], index: number): boolean {
   const line = lines[index];
@@ -202,7 +203,7 @@ function isTableRow(lines: Line[], index: number): boolean {
   const xs = line.segments.map((segment) => segment.x);
   return [lines[index - 1], lines[index + 1]].some(
     (neighbour) =>
-      neighbour !== undefined && isMulti(neighbour) && countAligned(neighbour, xs) >= TABLE_NEIGHBOUR_SEGMENTS,
+      neighbour !== undefined && isMulti(neighbour) && countAligned(neighbour, xs) === neighbour.segments.length,
   );
 }
 
