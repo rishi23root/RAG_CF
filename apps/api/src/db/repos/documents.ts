@@ -95,8 +95,10 @@ export async function beginDocumentDeletion(
 export async function deleteDocumentRows(ctx: Ctx, documentId: string): Promise<void> {
   await db().batch([
     db()
-      .prepare("DELETE FROM document_versions WHERE document_id = ? AND workspace_id = ?")
-      .bind(documentId, ctx.workspaceId),
+      .prepare(
+        "DELETE FROM document_versions WHERE document_id = ? AND workspace_id = ? AND EXISTS (SELECT 1 FROM documents WHERE id = ? AND workspace_id = ? AND state = 'deleting')",
+      )
+      .bind(documentId, ctx.workspaceId, documentId, ctx.workspaceId),
     db()
       .prepare("DELETE FROM documents WHERE id = ? AND workspace_id = ? AND state = 'deleting'")
       .bind(documentId, ctx.workspaceId),

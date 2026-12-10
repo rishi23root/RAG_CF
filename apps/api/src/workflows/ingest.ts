@@ -110,10 +110,10 @@ export async function storeChunkRows(ctx: Ctx, versionId: string, chunks: Stored
   return stored.length;
 }
 
-const versionVectorIds = (versionId: string, count: number): string[] =>
+export const versionVectorIds = (versionId: string, count: number): string[] =>
   Array.from({ length: count }, (_, i) => `${versionId}-${i}`);
 
-async function deleteVectors(deps: IngestDeps, ids: string[]): Promise<void> {
+export async function deleteVectors(deps: IngestDeps, ids: string[]): Promise<void> {
   for (let start = 0; start < ids.length; start += INGEST_LIMITS.upsertBatch) {
     await deps.vectors.deleteByIds(ids.slice(start, start + INGEST_LIMITS.upsertBatch));
   }

@@ -158,14 +158,17 @@ export async function countMessagesCiting(ctx: Ctx, documentId: string): Promise
  * user set stays. Returns how many answers were redacted.
  */
 export async function redactMessagesCiting(ctx: Ctx, documentId: string): Promise<number> {
-  const matches = await db()
-    .prepare(`SELECT id, conversation_id FROM messages WHERE ${CITES_DOCUMENT}`)
-    .bind(ctx.workspaceId, documentId)
-    .all<{ id: string; conversation_id: string }>();
-  const rows = matches.results;
-  for (let start = 0; start < rows.length; start += REDACT_BATCH) {
+  const conversationIds = new Set<string>();
+  let redacted = 0;
+  // Batch by batch: a redacted row leaves the WHERE clause, so each select finds the next batch.
+  for (;;) {
+    const matches = await db()
+      .prepare(`SELECT id, conversation_id FROM messages WHERE ${CITES_DOCUMENT} LIMIT ?`)
+      .bind(ctx.workspaceId, documentId, REDACT_BATCH)
+      .all<{ id: string; conversation_id: string }>();
+    if (matches.results.length === 0) break;
     await db().batch(
-      rows.slice(start, start + REDACT_BATCH).map((row) =>
+      matches.results.map((row) =>
         db()
           .prepare(
             "UPDATE messages SET content = ?, status = 'redacted', citations_json = NULL WHERE id = ? AND workspace_id = ?",
@@ -173,9 +176,11 @@ export async function redactMessagesCiting(ctx: Ctx, documentId: string): Promis
           .bind(REDACTED_ANSWER, row.id, ctx.workspaceId),
       ),
     );
+    for (const row of matches.results) conversationIds.add(row.conversation_id);
+    redacted += matches.results.length;
   }
 
-  for (const conversationId of new Set(rows.map((row) => row.conversation_id))) {
+  for (const conversationId of conversationIds) {
     const conversation = await getConversation(ctx, conversationId);
     if (!conversation || conversation.title === UNTITLED) continue;
     const firstUser = (await listMessages(ctx, conversationId)).find((m) => m.role === "user");
@@ -183,5 +188,5 @@ export async function redactMessagesCiting(ctx: Ctx, documentId: string): Promis
       await updateConversation(ctx, conversationId, { title: UNTITLED });
     }
   }
-  return rows.length;
+  return redacted;
 }

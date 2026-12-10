@@ -1,6 +1,6 @@
 import { env, WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { NonRetryableError } from "cloudflare:workflows";
-import { DeletionCountsSchema, INGEST_LIMITS, PROCESSING_STATUSES, type DeletionCounts } from "@docchat/shared";
+import { DeletionCountsSchema, parseDeletionCounts } from "@docchat/shared";
 import { z } from "zod";
 import { countDocumentDerived, deleteDocumentDerived, maxOrdinalByVersion } from "../db/repos/chunks";
 import { countMessagesCiting, redactMessagesCiting } from "../db/repos/conversations";
@@ -8,9 +8,10 @@ import { deleteDocumentRows, getDocument, listVersions } from "../db/repos/docum
 import { getReceipt, updateReceipt } from "../db/repos/receipts";
 import type { Ctx } from "../db/types";
 import { visibilityDelaysMs } from "../lib/backoff";
-import { ingestDeps, type IngestDeps } from "../lib/ingest-deps";
+import { ingestDeps } from "../lib/ingest-deps";
 import { log } from "../lib/log";
 import { countPrefix, deletePrefix, documentPrefix } from "../services/storage";
+import { deleteVectors, versionVectorIds } from "./ingest";
 
 export const DeleteParamsSchema = z.object({
   workspaceId: z.string().min(1),
@@ -54,27 +55,6 @@ type LoadResult =
   | { skip: true }
   | { skip: false; targets: Target[]; ingestInstances: string[] };
 
-function parseCounts(json: string | null): DeletionCounts | null {
-  if (!json) return null;
-  try {
-    const parsed = DeletionCountsSchema.safeParse(JSON.parse(json));
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
-
-/** The vector ids of one version: `{versionId}-{ordinal}`, as ingest writes them. */
-function versionVectorIds(versionId: string, count: number): string[] {
-  return Array.from({ length: count }, (_, i) => `${versionId}-${i}`);
-}
-
-async function deleteVectors(deps: IngestDeps, ids: string[]): Promise<void> {
-  for (let start = 0; start < ids.length; start += INGEST_LIMITS.upsertBatch) {
-    await deps.vectors.deleteByIds(ids.slice(start, start + INGEST_LIMITS.upsertBatch));
-  }
-}
-
 /**
  * Deletes one document, step by step, and writes "verified" only after the vectors, chunk rows, insights
  * and R2 objects are checked gone (SRS 7.6, FR-77). A run that cannot verify ends "failed" and keeps the
@@ -107,14 +87,11 @@ export class DeleteDocumentWorkflow extends WorkflowEntrypoint<CloudflareEnv, De
         versionId: v.id,
         vectorCount: Math.max(v.chunk_count ?? 0, (ordinals.get(v.id) ?? -1) + 1),
       }));
-      const ingestInstances = versions.flatMap((v) =>
-        (PROCESSING_STATUSES as readonly string[]).includes(v.status) && v.workflow_instance_id
-          ? [v.workflow_instance_id]
-          : [],
-      );
+      // Every version's run, finished or not: terminating a finished instance throws and is caught.
+      const ingestInstances = versions.flatMap((v) => (v.workflow_instance_id ? [v.workflow_instance_id] : []));
 
       // Counts are written once. A restarted run keeps the first run's counts.
-      if (parseCounts(receipt.counts_json) === null) {
+      if (parseDeletionCounts(receipt.counts_json) === null) {
         const derived = await countDocumentDerived(ctx, documentId);
         const counts = DeletionCountsSchema.parse({
           r2Objects: await countPrefix(documentPrefix(ctx, documentId)),
@@ -183,7 +160,10 @@ export class DeleteDocumentWorkflow extends WorkflowEntrypoint<CloudflareEnv, De
           }
         }
         const derived = await countDocumentDerived(ctx, documentId);
-        if (derived.chunks > 0 || derived.insights > 0) ok = false;
+        if (derived.chunks > 0 || derived.insights > 0) {
+          ok = false;
+          await deleteDocumentDerived(ctx, documentId);
+        }
         const prefix = documentPrefix(ctx, documentId);
         if ((await countPrefix(prefix)) > 0) {
           ok = false;

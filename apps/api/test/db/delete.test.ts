@@ -108,6 +108,25 @@ async function waitForVerified(receiptId: string): Promise<void> {
   await waitUntil(async () => (await receiptRow(receiptId))?.status === "verified", `receipt ${receiptId}`);
 }
 
+/** The newest receipt id for one document. */
+async function latestReceiptId(documentId: string): Promise<string> {
+  const [row] = await rows<{ id: string }>(
+    "SELECT id FROM deletion_receipts WHERE target_id = ? ORDER BY started_at DESC LIMIT 1",
+    documentId,
+  );
+  if (!row) throw new Error("no receipt for the document");
+  return row.id;
+}
+
+/** Runs the cron handler once with the 15-minute schedule. */
+function cronTick(): Promise<void> {
+  return scheduled(
+    { cron: "*/15 * * * *", scheduledTime: Date.now() } as ScheduledController,
+    env,
+    createExecutionContext(),
+  );
+}
+
 /** A vector store whose deletes are accepted and never applied. */
 class NoDeleteStore extends FakeVectorStore {
   override async deleteByIds(_ids: string[]): Promise<void> {
@@ -296,45 +315,31 @@ describe("verified hard delete (T-21)", { timeout: 120_000 }, () => {
     expect(stuck.vectors.size).toBeGreaterThan(0);
   });
 
-  it("the sweeper starts a missing run and restarts a finished one, for documents stuck over 15 minutes", async () => {
+  it("the sweeper starts a missing run, and the cron handler does the same for a later one", async () => {
     const first = await ingestedDocument(owner, ["Sweep page one about tides."], "tides.pdf");
     const second = await ingestedDocument(owner, ["Sweep page two about winds."], "winds.pdf");
-    for (const doc of [first, second]) {
-      await beginDocumentDeletion(ownerCtx, doc.documentId);
-      await env.DB.prepare("UPDATE documents SET updated_at = 0 WHERE id = ?").bind(doc.documentId).run();
-    }
     await armDeletes();
 
-    // The route-level sweep starts the first one; the cron handler starts the second.
+    // Only the first document is stuck, so the sweep can only have started it.
+    await beginDocumentDeletion(ownerCtx, first.documentId);
+    await env.DB.prepare("UPDATE documents SET updated_at = 0 WHERE id = ?").bind(first.documentId).run();
     await sweepDeletions(env);
-    const firstReceipt = await rows<{ id: string }>(
-      "SELECT id FROM deletion_receipts WHERE target_id = ? ORDER BY started_at DESC LIMIT 1",
-      first.documentId,
-    );
-    const secondReceipt = await rows<{ id: string }>(
-      "SELECT id FROM deletion_receipts WHERE target_id = ? ORDER BY started_at DESC LIMIT 1",
-      second.documentId,
-    );
-    expect(firstReceipt[0]).toBeDefined();
-    expect(secondReceipt[0]).toBeDefined();
-    const firstId = firstReceipt[0]?.id ?? "";
+    const firstId = await latestReceiptId(first.documentId);
+    await waitForVerified(firstId);
     expect((await waitForInstance(firstId)).status).toBe("complete");
-    expect((await receiptRow(firstId))?.status).toBe("verified");
     expect(await documentState(first.documentId)).toBeUndefined();
 
-    await scheduled(
-      { cron: "*/15 * * * *", scheduledTime: Date.now() } as ScheduledController,
-      env,
-      createExecutionContext(),
-    );
-    const secondId = secondReceipt[0]?.id ?? "";
+    // Now only the second is stuck, so the cron handler is what starts it.
+    await beginDocumentDeletion(ownerCtx, second.documentId);
+    await env.DB.prepare("UPDATE documents SET updated_at = 0 WHERE id = ?").bind(second.documentId).run();
+    await cronTick();
+    const secondId = await latestReceiptId(second.documentId);
     await waitForVerified(secondId);
     expect((await waitForInstance(secondId)).status).toBe("complete");
-    expect((await receiptRow(secondId))?.status).toBe("verified");
     expect(await documentState(second.documentId)).toBeUndefined();
   });
 
-  it("the sweeper restarts a run that finished without verifying, once the store works again", async () => {
+  it("the cron handler restarts a run that finished without verifying, once the store works again", async () => {
     const up = await ingestedDocument(owner, ["A passage that needs a second attempt."], "retry.pdf");
     const stuck = new NoDeleteStore();
     for (const [id, value] of vectors.vectors) stuck.vectors.set(id, value);
@@ -345,10 +350,14 @@ describe("verified hard delete (T-21)", { timeout: 120_000 }, () => {
     setIngestDepsForTests(fakeDeps(embedder, vectors));
     await env.DB.prepare("UPDATE documents SET updated_at = 0 WHERE id = ?").bind(up.documentId).run();
     await armDeletes();
-    await sweepDeletions(env);
+    await cronTick();
     await waitForVerified(receiptId);
     expect((await receiptOf(owner, receiptId)).status).toBe("verified");
     expect(await documentState(up.documentId)).toBeUndefined();
+  });
+
+  it("a malformed receipt id is the same 404 as an unknown one", async () => {
+    expect((await api(owner, "GET", "/receipts/not-a-ulid")).status).toBe(404);
   });
 
   it("another user cannot delete the document or read its receipt", async () => {

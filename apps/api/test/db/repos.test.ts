@@ -542,3 +542,13 @@ describe("repositories: guarded inserts", () => {
     expect(stored?.n).toBe(0);
   });
 });
+
+describe("repositories: deleteDocumentRows", () => {
+  it("leaves an active document and its versions alone", async () => {
+    const ctx = await seedCtx();
+    const ids = await seedAll(ctx);
+    await documents.deleteDocumentRows(ctx, ids.documentId);
+    expect(await documents.getDocument(ctx, ids.documentId)).not.toBeNull();
+    expect((await documents.listVersions(ctx, ids.documentId)).length).toBe(2);
+  });
+});

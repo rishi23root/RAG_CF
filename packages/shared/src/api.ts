@@ -188,6 +188,17 @@ export const DeletionCountsSchema = z.object({
 });
 export type DeletionCounts = z.infer<typeof DeletionCountsSchema>;
 
+/** Parses a stored counts JSON. A missing or malformed value reads as none (null). */
+export function parseDeletionCounts(json: string | null): DeletionCounts | null {
+  if (!json) return null;
+  try {
+    const parsed = DeletionCountsSchema.safeParse(JSON.parse(json));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
 export const DeletionReceiptSchema = z.object({
   id: z.string(),
   targetType: z.enum(["document", "source", "account"]),

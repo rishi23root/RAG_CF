@@ -1,26 +1,23 @@
 import { Router, type RequestHandler } from "express";
-import { DeletionCountsSchema, DeletionReceiptSchema, receiptSummary, type DeletionCounts, type DeletionReceipt } from "@docchat/shared";
+import {
+  DeletionReceiptSchema,
+  DocumentIdSchema,
+  parseDeletionCounts,
+  receiptSummary,
+  type DeletionReceipt,
+} from "@docchat/shared";
 import { getReceipt } from "../db/repos/receipts";
 import { AppError } from "../middleware/error";
 import { requireCtx, requireSession } from "../middleware/session";
 
-/** Bad or missing counts JSON reads as none. */
-function parseCounts(json: string | null): DeletionCounts | null {
-  if (!json) return null;
-  try {
-    const parsed = DeletionCountsSchema.safeParse(JSON.parse(json));
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
-
 const getReceiptHandler: RequestHandler = async (req, res, next) => {
   try {
     const ctx = requireCtx(req);
-    const row = await getReceipt(ctx, String(req.params.id));
+    // Receipt ids are ULIDs. A malformed id is the same 404 as an unknown one.
+    const id = DocumentIdSchema.safeParse(req.params.id);
+    const row = id.success ? await getReceipt(ctx, id.data) : null;
     if (!row) throw new AppError("NOT_FOUND", 404, "Receipt not found.");
-    const counts = parseCounts(row.counts_json);
+    const counts = parseDeletionCounts(row.counts_json);
     const body: DeletionReceipt = DeletionReceiptSchema.parse({
       id: row.id,
       targetType: row.target_type,
