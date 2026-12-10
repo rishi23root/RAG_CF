@@ -347,6 +347,68 @@ describe("buildLayout", () => {
     expect(tables[0]?.rows[1]).toEqual(["2026-03-01", "TX-3001", "", "1.00"]);
   });
 
+  it("keeps a repeated table header whose amount column is right-aligned", () => {
+    const right = (text: string, edge: number, y: number): TextItem => item(text, edge - text.length * 5, y);
+    const header = ["Date", "Reference", "Description", "Amount"];
+    const amounts = ["1.00", "12.50", "123.00", "7.25"];
+    const pages: RawPage[] = [1, 2, 3].map((page) => {
+      const items: TextItem[] = [item("Date", 50, 800), item("Reference", 140, 800), item("Description", 240, 800)];
+      items.push(right("Amount", 520, 800));
+      amounts.forEach((amount, row) => {
+        const y = 784 - row * 16;
+        items.push(item(`2026-04-${page}${row}`, 50, y), item(`TX-4${page}${row}`, 140, y), item(`Entry ${page}${row}`, 240, y));
+        items.push(right(amount, 520, y));
+      });
+      return { page, width: 595, height: 842, scanned: false, items };
+    });
+
+    const tables = tablesIn(allBlocks(buildLayout(pages)));
+
+    expect(tables).toHaveLength(1);
+    // The amounts sit at two x positions, so the table has one column more than the header (SRS R1).
+    expect(tables[0]?.rows[0]?.filter((cell) => cell !== "")).toEqual(header);
+    expect(tables[0]?.rows).toHaveLength(13);
+    expect(tables[0]?.page_end).toBe(3);
+    expect(tables[0]?.rows[1]?.filter((cell) => cell !== "")).toEqual(["2026-04-10", "TX-410", "Entry 10", "1.00"]);
+  });
+
+  it("keeps a repeated table header that wraps in one column", () => {
+    const pages: RawPage[] = [1, 2, 3].map((page) => {
+      const items: TextItem[] = [item("Item", 50, 800), item("SKU", 200, 800), item("Unit", 320, 800), item("price", 320, 789)];
+      [0, 1, 2].forEach((row) => {
+        const y = 773 - row * 16;
+        items.push(item(`Thing ${page}${row}`, 50, y), item(`SK-${page}${row}`, 200, y), item(`${row}.50`, 320, y));
+      });
+      return { page, width: 595, height: 842, scanned: false, items };
+    });
+
+    const tables = tablesIn(allBlocks(buildLayout(pages)));
+
+    expect(tables).toHaveLength(1);
+    expect(tables[0]?.rows[0]).toEqual(["Item", "SKU", "Unit price"]);
+    expect(tables[0]?.rows).toHaveLength(10);
+    expect(tables[0]?.rows[1]).toEqual(["Thing 10", "SK-10", "0.50"]);
+  });
+
+  it("keeps a repeated table header with a blank corner above the row labels", () => {
+    const xs = [50, 200, 300, 400];
+    const pages: RawPage[] = [1, 2, 3].map((page) => {
+      const items: TextItem[] = ["Q1", "Q2", "Q3"].map((cell, column) => item(cell, xs[column + 1] ?? 0, 800));
+      ["Revenue", "Costs", "Margin"].forEach((label, row) => {
+        const y = 784 - row * 16;
+        items.push(item(`${label} ${page}`, 50, y));
+        [1, 2, 3].forEach((column) => items.push(item(`${page}${row}${column}`, xs[column] ?? 0, y)));
+      });
+      return { page, width: 595, height: 842, scanned: false, items };
+    });
+
+    const tables = tablesIn(allBlocks(buildLayout(pages)));
+
+    expect(tables).toHaveLength(1);
+    expect(tables[0]?.rows[0]).toEqual(["", "Q1", "Q2", "Q3"]);
+    expect(tables[0]?.rows).toHaveLength(10);
+  });
+
   it("does not join a line with one aligned cell into a table run", () => {
     const page: RawPage = {
       page: 1,

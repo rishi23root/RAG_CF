@@ -2,7 +2,7 @@
 
 **Product working name:** DocChat (rename freely; the name appears in the repo, so keep it generic)
 **Author:** Rishabh Jain (Rishi) · **Prepared:** Thu 10 Dec 2026, IST · **Status:** v1.0, build-ready
-**Primary deadline:** Sat 12 Dec 2026, ~11:50 AM IST (ViralLens take-home, 48h from brief)
+**Primary deadline:** Sat 12 Dec 2026, ~11:50 AM IST (take-home assignment, 48h from brief)
 **Audience:** Rishi, and the coding agents (Claude Code / Cursor) that implement it task by task.
 
 > **How to use this document.** Sections 1 to 12 describe the product that goes in the repo. Section 13 (TASKS) is also shipped as a standalone `TASKS.md`. Section 14 lists verified Cloudflare facts and sources.
@@ -41,7 +41,7 @@ People keep decisions-grade information in long documents (contracts, policies, 
 | C6 | "When I delete something, I expect it to be gone." | Hard delete across R2, Vectorize, D1 (chunks, FTS, insights), chat citations redacted, verified by a post-delete check, with a visible "Deleted and verified" receipt. |
 
 ### 1.3 Goals
-- G1. A polished, showcase-quality first version that the ViralLens team can sign up to on a **public URL** and test with their own documents.
+- G1. A polished, showcase-quality first version that the reviewing team can sign up to on a **public URL** and test with their own documents.
 - G2. Correctness over coverage: measured faithfulness and refusal behaviour on a golden set, not vibes.
 - G3. Serverless-first on Cloudflare: scale to zero, near-zero idle cost, no always-on servers.
 - G4. A clean, extensible codebase (provider interfaces, connector interface, workspace id on every row) with a readable commit history.
@@ -73,7 +73,7 @@ People keep decisions-grade information in long documents (contracts, policies, 
 **P1 Priya, operations manager (decision maker).** Uploads policies and vendor contracts, asks precise questions, acts on answers. Cares about C1, C3, C6.
 **P2 Daniel, analyst.** Works from 150-page annual reports and spec sheets full of tables. Cares about C4, C1.
 **P3 Meera, new joiner / inheritor of documents.** Received a folder of documents written by others. Cares about C5, C2.
-**P4 The reviewer (ViralLens).** Signs up on the public URL, uploads unseen documents, tries adversarial questions, other-user leakage, version swap, delete. Cares about all six.
+**P4 The reviewer.** Signs up on the public URL, uploads unseen documents, tries adversarial questions, other-user leakage, version swap, delete. Cares about all six.
 
 | ID | Story | Concerns | FRs |
 |---|---|---|---|
@@ -1023,7 +1023,7 @@ Rollback: `wrangler rollback` (single Worker); D1 Time Travel for DB restore.
 12. **Project structure** and **testing** commands.
 
 ### 9.2 AI setup deliverables
-- `CLAUDE.md` (root, drafted in `/workspace/virallens/CLAUDE.md`), `.cursor/rules/`: `00-project.mdc` (summary of CLAUDE.md), `10-privacy.mdc` (workspace scoping and logging rules, glob `apps/api/**`), `20-rag.mdc` (packages/rag conventions), `30-ui.mdc` (shadcn, accessibility).
+- `CLAUDE.md` (root), `.cursor/rules/`: `00-project.mdc` (summary of CLAUDE.md), `10-privacy.mdc` (workspace scoping and logging rules, glob `apps/api/**`), `20-rag.mdc` (packages/rag conventions), `30-ui.mdc` (shadcn, accessibility).
 - `docs/ai-setup.md`: which agent did what (Claude Code for backend/RAG, Cursor for UI), the task-by-task workflow (this TASKS list), the prompts that mattered (answer prompt, OCR prompt, verification), and **"Where the AI was wrong"**: keep a running log in `docs/ai-mistakes.md` during the build and pick the best one. Likely candidates to watch for: (a) agent writing a D1 query without `workspace_id` (caught by the repo-layer isolation test); (b) agent using Vectorize metadata filtering on a property without creating the metadata index first (silently returns nothing); (c) agent assuming Vectorize upserts are immediately queryable (caught by the version-swap test); (d) agent putting chunk text in Vectorize metadata or in logs (caught by the sentinel log test); (e) agent trusting toMarkdown page boundaries.
 
 ---

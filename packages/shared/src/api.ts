@@ -27,69 +27,6 @@ export const ApiErrorSchema = z.object({
 });
 export type ApiError = z.infer<typeof ApiErrorSchema>;
 
-export const UploadResponseSchema = z.object({
-  documentId: z.string(),
-  versionId: z.string(),
-  versionNo: z.number().int().positive(),
-});
-export type UploadResponse = z.infer<typeof UploadResponseSchema>;
-
-export const PROCESSING_STATUSES = [
-  "queued",
-  "parsing",
-  "chunking",
-  "embedding",
-  "indexing",
-  "activating",
-] as const;
-export const VERSION_STATUSES = [
-  ...PROCESSING_STATUSES,
-  "ready",
-  "failed",
-  "superseded",
-  "purged",
-] as const;
-export type VersionStatus = (typeof VERSION_STATUSES)[number];
-
-export const DocumentSummarySchema = z.object({
-  id: z.string(),
-  title: z.string(),
-  filename: z.string(),
-  mime: z.string(),
-  source: z.enum(["upload", "url", "crawl", "gdrive", "notion", "s3"]),
-  status: z.enum(VERSION_STATUSES),
-  progress: z.number(),
-  versionNo: z.number().int().positive(),
-  sizeBytes: z.number(),
-  pageCount: z.number().nullable(),
-  createdAt: z.number(),
-  updatedAt: z.number(),
-});
-export type DocumentSummary = z.infer<typeof DocumentSummarySchema>;
-
-export const DocumentListResponseSchema = z.object({ items: z.array(DocumentSummarySchema) });
-export type DocumentListResponse = z.infer<typeof DocumentListResponseSchema>;
-
-export const DocumentDetailSchema = DocumentSummarySchema.extend({
-  versions: z.array(
-    z.object({
-      id: z.string(),
-      versionNo: z.number().int().positive(),
-      filename: z.string(),
-      status: z.enum(VERSION_STATUSES),
-      progress: z.number(),
-      pagesDone: z.number(),
-      pageCount: z.number().nullable(),
-      sizeBytes: z.number(),
-      errorCode: z.string().nullable(),
-      createdAt: z.number(),
-      activatedAt: z.number().nullable(),
-    }),
-  ),
-  warnings: z.array(z.string()),
-});
-export type DocumentDetail = z.infer<typeof DocumentDetailSchema>;
-
 const ScopeIdSchema = z.string().min(1).max(64);
 
 export const ScopeSchema = z.union(
@@ -160,3 +97,66 @@ export function titleFromQuestion(question: string): string {
   if (chars.length <= TITLE_MAX) return collapsed;
   return chars.slice(0, TITLE_MAX - 1).join("").trimEnd() + "…";
 }
+
+export const UploadResponseSchema = z.object({
+  documentId: z.string(),
+  versionId: z.string(),
+  versionNo: z.number().int().positive(),
+});
+export type UploadResponse = z.infer<typeof UploadResponseSchema>;
+
+export const PROCESSING_STATUSES = [
+  "queued",
+  "parsing",
+  "chunking",
+  "embedding",
+  "indexing",
+  "activating",
+] as const;
+export const VERSION_STATUSES = [
+  ...PROCESSING_STATUSES,
+  "ready",
+  "failed",
+  "superseded",
+  "purged",
+] as const;
+export type VersionStatus = (typeof VERSION_STATUSES)[number];
+
+export const DocumentSummarySchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  filename: z.string(),
+  mime: z.string(),
+  source: z.enum(["upload", "url", "crawl", "gdrive", "notion", "s3"]),
+  status: z.enum(VERSION_STATUSES),
+  progress: z.number(),
+  versionNo: z.number().int().positive(),
+  sizeBytes: z.number(),
+  pageCount: z.number().nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type DocumentSummary = z.infer<typeof DocumentSummarySchema>;
+
+export const DocumentListResponseSchema = z.object({ items: z.array(DocumentSummarySchema) });
+export type DocumentListResponse = z.infer<typeof DocumentListResponseSchema>;
+
+export const DocumentDetailSchema = DocumentSummarySchema.extend({
+  versions: z.array(
+    z.object({
+      id: z.string(),
+      versionNo: z.number().int().positive(),
+      filename: z.string(),
+      status: z.enum(VERSION_STATUSES),
+      progress: z.number(),
+      pagesDone: z.number(),
+      pageCount: z.number().nullable(),
+      sizeBytes: z.number(),
+      errorCode: z.string().nullable(),
+      createdAt: z.number(),
+      activatedAt: z.number().nullable(),
+    }),
+  ),
+  warnings: z.array(z.string()),
+});
+export type DocumentDetail = z.infer<typeof DocumentDetailSchema>;
