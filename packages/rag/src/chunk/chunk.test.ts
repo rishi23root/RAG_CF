@@ -71,6 +71,53 @@ describe("chunkBlocks: sizes", () => {
   });
 });
 
+/** The longest suffix of `prev` that `next` starts with. */
+function sharedTail(prev: string, next: string): string {
+  let best = "";
+  for (let n = 1; n <= Math.min(prev.length, next.length); n += 1) {
+    const suffix = prev.slice(prev.length - n);
+    if (next.startsWith(suffix)) best = suffix;
+  }
+  return best;
+}
+
+describe("chunkBlocks: a last sentence too long to overlap", () => {
+  const sentenceOf = (i: number, tokensEach: number): string =>
+    `S${i} ${"fact ".repeat(Math.round((4 * tokensEach - 8) / 5))}end. `;
+
+  it.each([125, 150, 570])(
+    "shares a word-aligned tail of about 60 tokens when each sentence is %i tokens",
+    (tokensEach) => {
+      const text = Array.from({ length: 12 }, (_, i) => sentenceOf(i + 1, tokensEach)).join("");
+      const chunks = chunkBlocks([page(1, [para(text)])], { title: "Guide" });
+      expect(chunks.length).toBeGreaterThan(1);
+      for (const c of chunks) expect(c.tokenCount).toBeLessThanOrEqual(MAX);
+      for (let i = 0; i + 1 < chunks.length; i += 1) {
+        const prev = chunks[i]!.text;
+        const shared = sharedTail(prev, chunks[i + 1]!.text);
+        expect(tokens(shared)).toBeGreaterThanOrEqual(50);
+        expect(tokens(shared)).toBeLessThanOrEqual(60);
+        expect(/\s/.test(prev.charAt(prev.length - shared.length - 1))).toBe(true);
+      }
+    },
+  );
+
+  it("shares a tail when the last sentence ends in a 600-character word", () => {
+    const text = Array.from(
+      { length: 4 },
+      (_, i) => `S${i + 1} ${"fact ".repeat(100)}${"z".repeat(600)}. `,
+    ).join("");
+    const chunks = chunkBlocks([page(1, [para(text)])], { title: "Guide" });
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) expect(c.tokenCount).toBeLessThanOrEqual(MAX);
+    for (let i = 0; i + 1 < chunks.length; i += 1) {
+      const shared = sharedTail(chunks[i]!.text, chunks[i + 1]!.text);
+      expect(tokens(shared)).toBeGreaterThanOrEqual(50);
+      expect(tokens(shared)).toBeLessThanOrEqual(60);
+    }
+  });
+});
+
 describe("chunkBlocks: heading budget and text", () => {
   it("keeps a run of headings under 700 tokens", () => {
     const headings = Array.from({ length: 200 }, (_, i) => heading(3, `Heading ${i}`));

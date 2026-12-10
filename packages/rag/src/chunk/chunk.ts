@@ -70,8 +70,31 @@ function splitLong(s: string): string[] {
 
 const fit = (s: string): string[] => (tokens(s) > SENTENCE_MAX ? splitLong(s) : [s]);
 
+const TAIL_CHARS = OVERLAP * CHARS_PER_TOKEN;
+
+/**
+ * The end of a text that is too long to overlap whole: as many trailing words as fit in TAIL_CHARS,
+ * or, when even the last word is longer, its last code points.
+ */
+function tailOf(text: string): string {
+  let tail = "";
+  for (const word of (text.match(/\S+\s*/g) ?? []).reverse()) {
+    if (tail.length + word.length > TAIL_CHARS) break;
+    tail = word + tail;
+  }
+  if (tail) return tail;
+  let cut = "";
+  for (const ch of Array.from(text).reverse()) {
+    if (cut.length + ch.length > TAIL_CHARS) break;
+    cut = ch + cut;
+  }
+  return cut;
+}
+
 /** The trailing units of an emitted chunk that start the next one; never the whole chunk. */
 function overlapOf(units: Unit[]): Unit[] {
+  const last = units.at(-1);
+  if (last && tokens(last.text) > OVERLAP_MAX) return [{ ...last, sep: "", text: tailOf(last.text) }];
   const taken: Unit[] = [];
   let total = 0;
   for (const unit of units.slice(1).reverse()) {
