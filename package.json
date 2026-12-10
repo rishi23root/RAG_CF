@@ -1,0 +1,40 @@
+{
+  "name": "docchat",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm --filter @docchat/web run build:worker",
+    "dev": "tsx scripts/dev.ts",
+    "dev:ui": "pnpm --filter @docchat/web run dev",
+    "preview": "pnpm build && wrangler dev -c wrangler.jsonc",
+    "deploy": "tsx scripts/deploy.ts",
+    "provision": "tsx scripts/provision.ts",
+    "seed:demo": "tsx scripts/seed-demo.ts",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local -c wrangler.jsonc",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote -c wrangler.jsonc",
+    "cf:types": "wrangler types packages/shared/src/cloudflare-env.d.ts -c wrangler.jsonc",
+    "check:config": "tsx scripts/check-single-config.ts",
+    "typecheck": "pnpm -r run typecheck",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "eval": "tsx eval/run.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261207.1",
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.11",
+    "eslint": "10.16.0",
+    "prettier": "3.10.2",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0",
+    "vitest": "5.1.2",
+    "wrangler": "4.172.1"
+  }
+}
