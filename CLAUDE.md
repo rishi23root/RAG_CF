@@ -45,7 +45,7 @@ Specs: `SRS.md` (requirements and design, Sections 1 to 14) and `TASKS.md` (orde
 - Errors: throw `AppError(code, httpStatus, userMessage)`; the error middleware maps to JSON `{ error: { code, message, requestId } }`.
 - Model ids and thresholds come from env vars (`LLM_MODEL`, `EMBED_MODEL`, `RERANK_MODEL`, `T_REFUSE`, `T_ANSWER`, `RERANK_MIN`), never hardcoded in logic.
 - UI: shadcn/ui components, accessible (labels, focus, aria-live for streaming), no third-party trackers.
-- Tests: Vitest for units (pure TS in packages), `@cloudflare/vitest-pool-workers` for API integration (uses the root `wrangler.jsonc`), Playwright for e2e. Each change adds or updates tests that prove its acceptance criteria. Isolation, version-swap and delete suites must stay green.
+- Tests: Vitest for units (pure TS in packages), `@cloudflare/vitest-plugin` (the renamed `@cloudflare/vitest-pool-workers`) for API integration (uses the root `wrangler.jsonc`; config in `apps/api/test/db/`, ADR-010), Playwright for e2e. Each change adds or updates tests that prove its acceptance criteria. Isolation, version-swap and delete suites must stay green.
 - Commits: conventional commits (`feat(scope): …`), small and buildable; one task = 1 to 3 commits; no force-push to main.
 
 ## When unsure
