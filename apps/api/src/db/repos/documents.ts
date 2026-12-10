@@ -36,12 +36,17 @@ export function listDocuments(ctx: Ctx): Promise<DocumentRow[]> {
   return listScoped<DocumentRow>(ctx, "documents", {}, "created_at DESC, id DESC");
 }
 
+const DOCUMENT_PATCH = ["title", "state", "latest_version_no"] as const;
+
 export function updateDocument(
   ctx: Ctx,
   id: string,
-  patch: Partial<Pick<DocumentRow, "title" | "state" | "latest_version_no">>,
+  patch: Partial<Pick<DocumentRow, (typeof DOCUMENT_PATCH)[number]>>,
 ): Promise<boolean> {
-  return updateScoped(ctx, "documents", id, { ...patch, updated_at: Date.now() });
+  return updateScoped(ctx, "documents", id, { ...patch, updated_at: Date.now() }, [
+    ...DOCUMENT_PATCH,
+    "updated_at",
+  ]);
 }
 
 export function deleteDocument(ctx: Ctx, id: string): Promise<boolean> {
@@ -108,33 +113,32 @@ export function listVersions(ctx: Ctx, documentId: string): Promise<VersionRow[]
   );
 }
 
+const VERSION_PATCH = [
+  "status",
+  "progress",
+  "pages_done",
+  "page_count",
+  "r2_key",
+  "error_code",
+  "warnings_json",
+  "parser",
+  "parser_version",
+  "embed_model",
+  "chunk_count",
+  "table_count",
+  "ocr_pages",
+  "workflow_instance_id",
+  "vector_mutation_id",
+  "activated_at",
+  "superseded_at",
+] as const;
+
 export function updateVersion(
   ctx: Ctx,
   id: string,
-  patch: Partial<
-    Pick<
-      VersionRow,
-      | "status"
-      | "progress"
-      | "pages_done"
-      | "page_count"
-      | "r2_key"
-      | "error_code"
-      | "warnings_json"
-      | "parser"
-      | "parser_version"
-      | "embed_model"
-      | "chunk_count"
-      | "table_count"
-      | "ocr_pages"
-      | "workflow_instance_id"
-      | "vector_mutation_id"
-      | "activated_at"
-      | "superseded_at"
-    >
-  >,
+  patch: Partial<Pick<VersionRow, (typeof VERSION_PATCH)[number]>>,
 ): Promise<boolean> {
-  return updateScoped(ctx, "document_versions", id, patch);
+  return updateScoped(ctx, "document_versions", id, patch, VERSION_PATCH);
 }
 
 export function deleteVersion(ctx: Ctx, id: string): Promise<boolean> {

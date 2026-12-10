@@ -31,17 +31,21 @@ export function listSources(ctx: Ctx): Promise<SourceRow[]> {
   return listScoped<SourceRow>(ctx, "sources", {}, "created_at DESC, id DESC");
 }
 
+const SOURCE_PATCH = [
+  "name",
+  "config_json",
+  "status",
+  "auto_sync",
+  "last_synced_at",
+  "last_error",
+] as const;
+
 export function updateSource(
   ctx: Ctx,
   id: string,
-  patch: Partial<
-    Pick<
-      SourceRow,
-      "name" | "config_json" | "status" | "auto_sync" | "last_synced_at" | "last_error"
-    >
-  >,
+  patch: Partial<Pick<SourceRow, (typeof SOURCE_PATCH)[number]>>,
 ): Promise<boolean> {
-  return updateScoped(ctx, "sources", id, patch);
+  return updateScoped(ctx, "sources", id, patch, SOURCE_PATCH);
 }
 
 export function deleteSource(ctx: Ctx, id: string): Promise<boolean> {

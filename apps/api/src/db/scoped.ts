@@ -98,8 +98,13 @@ export async function updateScoped(
   table: ScopedTable,
   id: string,
   patch: Record<string, SqlValue | undefined>,
+  allowed: readonly string[],
   idColumn = "id",
 ): Promise<boolean> {
+  // Only the columns the repository allows may change; the patch type alone does not stop extra keys at run time.
+  for (const key of Object.keys(patch)) {
+    if (!allowed.includes(key)) throw new Error(`update may not set ${key}`);
+  }
   // A row never changes workspace or identity through an update.
   for (const key of ["workspace_id", "id", idColumn]) {
     if (Object.hasOwn(patch, key)) throw new Error(`update may not set ${key}`);

@@ -29,12 +29,17 @@ export function listConversations(ctx: Ctx): Promise<ConversationRow[]> {
   return listScoped<ConversationRow>(ctx, "conversations", {}, "updated_at DESC, id DESC");
 }
 
+const CONVERSATION_PATCH = ["title", "scope_json"] as const;
+
 export function updateConversation(
   ctx: Ctx,
   id: string,
-  patch: Partial<Pick<ConversationRow, "title" | "scope_json">>,
+  patch: Partial<Pick<ConversationRow, (typeof CONVERSATION_PATCH)[number]>>,
 ): Promise<boolean> {
-  return updateScoped(ctx, "conversations", id, { ...patch, updated_at: Date.now() });
+  return updateScoped(ctx, "conversations", id, { ...patch, updated_at: Date.now() }, [
+    ...CONVERSATION_PATCH,
+    "updated_at",
+  ]);
 }
 
 export function deleteConversation(ctx: Ctx, id: string): Promise<boolean> {
@@ -93,25 +98,24 @@ export function listMessages(ctx: Ctx, conversationId: string): Promise<MessageR
   );
 }
 
+const MESSAGE_PATCH = [
+  "content",
+  "status",
+  "citations_json",
+  "cited_document_ids",
+  "rewritten_query",
+  "top_score",
+  "model",
+  "latency_ms",
+  "feedback",
+] as const;
+
 export function updateMessage(
   ctx: Ctx,
   id: string,
-  patch: Partial<
-    Pick<
-      MessageRow,
-      | "content"
-      | "status"
-      | "citations_json"
-      | "cited_document_ids"
-      | "rewritten_query"
-      | "top_score"
-      | "model"
-      | "latency_ms"
-      | "feedback"
-    >
-  >,
+  patch: Partial<Pick<MessageRow, (typeof MESSAGE_PATCH)[number]>>,
 ): Promise<boolean> {
-  return updateScoped(ctx, "messages", id, patch);
+  return updateScoped(ctx, "messages", id, patch, MESSAGE_PATCH);
 }
 
 export function deleteMessage(ctx: Ctx, id: string): Promise<boolean> {

@@ -112,3 +112,80 @@ export const f = getSource;
     expect(await restrictedMessages(code, "apps/api/src/routes/example.ts")).toEqual([]);
   });
 });
+
+// Forms that previously slipped past the rule. Each must be flagged outside apps/api/src/db.
+describe("raw D1 access lint guard: wider forms", () => {
+  const cases: Array<[string, string]> = [
+    [
+      "destructured DB from env",
+      `
+declare const env: { DB: { prepare(sql: string): unknown } };
+export function run() {
+  const { DB } = env;
+  return DB.prepare("select 1");
+}
+`,
+    ],
+    [
+      "DB copied to a local",
+      `
+declare const env: { DB: { prepare(sql: string): unknown } };
+export function run() {
+  const database = env.DB;
+  return database.prepare("select 1");
+}
+`,
+    ],
+    [
+      "withSession chain",
+      `
+declare const env: { DB: { withSession(): { prepare(sql: string): unknown } } };
+export function run() {
+  return env.DB.withSession().prepare("select 1");
+}
+`,
+    ],
+    [
+      "DB destructured as a parameter",
+      `
+export function f({ DB }: { DB: { prepare(sql: string): unknown } }) {
+  return DB.prepare("select 1");
+}
+`,
+    ],
+    [
+      "string-indexed DB",
+      `
+declare const env: { DB: { prepare(sql: string): unknown } };
+export function run() {
+  return env["DB"].prepare("select 1");
+}
+`,
+    ],
+    [
+      "static import of the client with .js suffix",
+      `
+import { db } from "../db/client.js";
+export const handle = db;
+`,
+    ],
+    [
+      "dynamic import of the client",
+      `
+export async function load() {
+  return import("../db/client");
+}
+`,
+    ],
+    [
+      "re-export of the client",
+      `
+export { db } from "../db/client";
+`,
+    ],
+  ];
+
+  it.each(cases)("flags %s outside apps/api/src/db", async (_name, code) => {
+    expect(await restrictedMessages(code, "apps/api/src/routes/example.ts")).not.toEqual([]);
+  });
+});

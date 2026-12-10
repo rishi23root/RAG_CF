@@ -89,14 +89,20 @@ export function getInsight(ctx: Ctx, versionId: string): Promise<InsightRow | nu
   return getScoped<InsightRow>(ctx, "insights", versionId, "version_id");
 }
 
+const INSIGHT_PATCH = [
+  "status",
+  "summary",
+  "outline_json",
+  "key_facts_json",
+  "questions_json",
+] as const;
+
 export function updateInsight(
   ctx: Ctx,
   versionId: string,
-  patch: Partial<
-    Pick<InsightRow, "status" | "summary" | "outline_json" | "key_facts_json" | "questions_json">
-  >,
+  patch: Partial<Pick<InsightRow, (typeof INSIGHT_PATCH)[number]>>,
 ): Promise<boolean> {
-  return updateScoped(ctx, "insights", versionId, patch, "version_id");
+  return updateScoped(ctx, "insights", versionId, patch, INSIGHT_PATCH, "version_id");
 }
 
 export function deleteInsight(ctx: Ctx, versionId: string): Promise<boolean> {

@@ -26,10 +26,12 @@ export function getReceipt(ctx: Ctx, id: string): Promise<ReceiptRow | null> {
   return getScoped<ReceiptRow>(ctx, "deletion_receipts", id);
 }
 
+const RECEIPT_PATCH = ["status", "counts_json", "verified_at"] as const;
+
 export function updateReceipt(
   ctx: Ctx,
   id: string,
-  patch: Partial<Pick<ReceiptRow, "status" | "counts_json" | "verified_at">>,
+  patch: Partial<Pick<ReceiptRow, (typeof RECEIPT_PATCH)[number]>>,
 ): Promise<boolean> {
-  return updateScoped(ctx, "deletion_receipts", id, patch);
+  return updateScoped(ctx, "deletion_receipts", id, patch, RECEIPT_PATCH);
 }

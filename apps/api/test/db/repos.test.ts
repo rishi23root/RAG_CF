@@ -377,6 +377,26 @@ describe("repositories: identifiers", () => {
     ).rejects.toThrow();
   });
 
+  it("updates refuse columns the repository does not allow", async () => {
+    const ctxA = await seedCtx();
+    const idsA = await seedAll(ctxA);
+    const before = await snapshot(ctxA.workspaceId);
+
+    await expect(
+      documents.updateDocument(ctxA, idsA.documentId, {
+        active_version_id: idsA.versionId,
+      } as never),
+    ).rejects.toThrow();
+    await expect(
+      conversations.updateMessage(ctxA, idsA.messageId, { conversation_id: newId() } as never),
+    ).rejects.toThrow();
+    await expect(
+      documents.updateVersion(ctxA, idsA.versionId, { document_id: newId() } as never),
+    ).rejects.toThrow();
+
+    expect(await snapshot(ctxA.workspaceId)).toBe(before);
+  });
+
   it("updateScoped refuses to change workspace_id or the id column", async () => {
     const ctxA = await seedCtx();
     const idsA = await seedAll(ctxA);

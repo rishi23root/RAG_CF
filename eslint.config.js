@@ -28,28 +28,39 @@ export default tseslint.config(
       "no-restricted-syntax": [
         "error",
         {
-          selector:
-            "CallExpression[callee.type='MemberExpression'][callee.property.name=/^(prepare|exec|batch)$/][callee.object.type='MemberExpression'][callee.object.property.name='DB']",
+          selector: "MemberExpression[property.name='DB']",
           message:
             "Raw D1 access (DB.prepare/exec/batch) is only allowed in apps/api/src/db. Use a repository function (NFR-01).",
         },
         {
-          selector:
-            "ImportDeclaration[source.value=/(^|\\/)db\\/(client|scoped)(\\.ts)?$/]",
+          selector: "MemberExpression[computed=true][property.value='DB']",
+          message:
+            "Raw D1 access (DB.prepare/exec/batch) is only allowed in apps/api/src/db. Use a repository function (NFR-01).",
+        },
+        {
+          selector: "ObjectPattern > Property[key.name='DB']",
+          message:
+            "Raw D1 access (DB.prepare/exec/batch) is only allowed in apps/api/src/db. Use a repository function (NFR-01).",
+        },
+        {
+          selector: "ImportDeclaration[source.value=/(^|\\/)db\\/(client|scoped)(\\.[cm]?[jt]s)?$/]",
           message:
             "The D1 handle and the SQL helpers are internal to apps/api/src/db. Import a repository from apps/api/src/db/repos instead (NFR-01).",
         },
         {
-          selector:
-            "CallExpression[callee.computed=true][callee.property.value=/^(prepare|exec|batch)$/][callee.object.type='MemberExpression'][callee.object.property.name='DB']",
+          selector: "ImportExpression[source.value=/(^|\\/)db\\/(client|scoped)(\\.[cm]?[jt]s)?$/]",
           message:
-            "Raw D1 access (DB.prepare/exec/batch) is only allowed in apps/api/src/db. Use a repository function (NFR-01).",
+            "The D1 handle and the SQL helpers are internal to apps/api/src/db. Import a repository from apps/api/src/db/repos instead (NFR-01).",
         },
         {
-          selector:
-            "VariableDeclarator[id.type='ObjectPattern'][init.type='MemberExpression'][init.property.name='DB']",
+          selector: "ExportNamedDeclaration[source.value=/(^|\\/)db\\/(client|scoped)(\\.[cm]?[jt]s)?$/]",
           message:
-            "Raw D1 access (DB.prepare/exec/batch) is only allowed in apps/api/src/db. Use a repository function (NFR-01).",
+            "The D1 handle and the SQL helpers are internal to apps/api/src/db. Import a repository from apps/api/src/db/repos instead (NFR-01).",
+        },
+        {
+          selector: "ExportAllDeclaration[source.value=/(^|\\/)db\\/(client|scoped)(\\.[cm]?[jt]s)?$/]",
+          message:
+            "The D1 handle and the SQL helpers are internal to apps/api/src/db. Import a repository from apps/api/src/db/repos instead (NFR-01).",
         },
       ],
     },
