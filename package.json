@@ -25,6 +25,9 @@
     "test:e2e": "playwright test -c e2e/playwright.config.ts",
     "eval": "tsx eval/run.ts"
   },
+  "dependencies": {
+    "@docchat/providers": "workspace:*"
+  },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.11.1",
     "@cloudflare/workers-types": "5.20261207.1",

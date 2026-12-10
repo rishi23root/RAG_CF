@@ -4,12 +4,17 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./fakes": "./src/fakes.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
   "devDependencies": {
+    "@types/node": "26.6.11",
     "typescript": "6.0.3"
   }
 }
