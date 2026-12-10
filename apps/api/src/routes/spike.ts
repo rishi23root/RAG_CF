@@ -1,4 +1,4 @@
-import { Router } from "express";
+import express, { Router } from "express";
 import { env } from "cloudflare:workers";
 
 /** Throwaway ADR-009 spike routes (T-02A): start each Workflow from Express and read its status. */
@@ -37,4 +37,14 @@ spikeRouter.get("/sse", (_req, res) => {
       res.end();
     }
   }, 200);
+});
+
+// Raw-body upload through the node:http bridge, written to R2 (T-02).
+spikeRouter.post("/upload", express.raw({ limit: "26mb", type: "*/*" }), async (req, res) => {
+  const body: unknown = req.body;
+  if (!Buffer.isBuffer(body)) return void res.status(400).json({ error: "no body" });
+  await env.FILES.put("spike/upload.bin", body);
+  const head = await env.FILES.head("spike/upload.bin");
+  await env.FILES.delete("spike/upload.bin");
+  res.json({ received: body.byteLength, stored: head?.size ?? 0 });
 });

@@ -32,7 +32,7 @@ pnpm exec wrangler dev -c wrangler.jsonc --local --test-scheduled
 | 5 | `scheduled` fires locally via `/__scheduled` | Pass. HTTP 200 and the handler's log line with the cron expression |
 | 6 | The same holds on the deployed Worker for one start per Workflow | Pending (needs a deploy) |
 
-Also seen in the same run: `GET /api/health` returns JSON from Express, `/` renders from Next.js on the same port, and an Express SSE route delivers 5 events.
+Also seen in the same run: `GET /api/health` returns JSON from Express, `/` renders from Next.js on the same port, an Express SSE route delivers 5 events, and a 20 MB raw body posted to an Express route (`express.raw`) is written to R2 intact (20,971,520 bytes, under 1 s).
 
 ## Findings
 - `opennextjs-cloudflare build` needs `-c ../../wrangler.jsonc` so it uses the root config and does not generate one in `apps/web`.
