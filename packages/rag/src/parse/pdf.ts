@@ -7,6 +7,26 @@ import type { RawPage, TextItem } from "./types";
 export const SCANNED_MAX_TEXT_CHARS = 30;
 /** Fraction of the page covered by images at or above which a sparse page is a scan. */
 export const SCANNED_MIN_IMAGE_COVERAGE = 0.5;
+/**
+ * pdf.js drops an image with more pixels than this without decoding it: a decoded image takes
+ * several bytes per pixel, and a 600 dpi page would pass the Worker's 128 MB limit.
+ */
+export const MAX_IMAGE_PIXELS = 12_000_000;
+
+/**
+ * True when an image in the file declares more than MAX_IMAGE_PIXELS. pdf.js says nothing about an
+ * image it drops, but an image is a stream, so its dictionary is never compressed.
+ */
+export function declaresOversizedImage(bytes: Uint8Array): boolean {
+  const source = new TextDecoder().decode(bytes);
+  for (const { index } of source.matchAll(/\/Subtype\s*\/Image\b/g)) {
+    const dictionary = source.slice(source.lastIndexOf("obj", index), source.indexOf("stream", index));
+    const width = /\/Width\s+(\d+)/.exec(dictionary)?.[1];
+    const height = /\/Height\s+(\d+)/.exec(dictionary)?.[1];
+    if (Number(width) * Number(height) > MAX_IMAGE_PIXELS) return true;
+  }
+  return false;
+}
 
 export interface ReadPdfOptions {
   /** 1-based page numbers to read, in the order given. Default: every page. */
@@ -22,7 +42,7 @@ function isPasswordException(error: unknown): boolean {
 
 async function openDocument(bytes: Uint8Array): Promise<PdfDocument> {
   try {
-    return await getDocumentProxy(bytes, { verbosity: 0 });
+    return await getDocumentProxy(bytes, { verbosity: 0, maxImageSize: MAX_IMAGE_PIXELS });
   } catch (error) {
     if (isPasswordException(error)) {
       throw new PdfParseError("ENCRYPTED_PDF", "The PDF is encrypted or password-protected.");

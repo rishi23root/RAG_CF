@@ -530,6 +530,15 @@ export function makeEncryptedPdf(kind: "user" | "owner"): Promise<Uint8Array> {
   }, security);
 }
 
+/** A one-page PDF of the given image over the whole page, with an optional short stamp; not committed. */
+export function makeImagePdf(image: Buffer, stamp?: string): Promise<Uint8Array> {
+  return renderPdf((doc) => {
+    doc.addPage();
+    doc.image(image, 0, 0, { width: A4_WIDTH, height: A4_HEIGHT });
+    if (stamp !== undefined) write(doc, stamp, 500, 20, 8);
+  });
+}
+
 /** pageCount A4 pages, each with a heading and 12 body lines; not committed. */
 export function makePagedPdf(pageCount: number): Promise<Uint8Array> {
   if (!Number.isInteger(pageCount) || pageCount < 1) {

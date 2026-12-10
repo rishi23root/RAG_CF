@@ -4,7 +4,13 @@ import { PdfParseError } from "./errors";
 import { preparePng } from "./image";
 import { buildLayout } from "./layout";
 import { assignCaptions, blockMarkdown } from "./markdown";
-import { readPdfPages, type ReadPdfOptions } from "./pdf";
+import {
+  declaresOversizedImage,
+  MAX_IMAGE_PIXELS,
+  readPdfPages,
+  SCANNED_MAX_TEXT_CHARS,
+  type ReadPdfOptions,
+} from "./pdf";
 import type { Block, ParsedPage, RawPage } from "./types";
 
 /** The models the parser needs. `Providers` from `@docchat/providers` satisfies it. */
@@ -73,6 +79,7 @@ async function transcribeScans(
   // Both flags make pdf.js hand out pixels, not bitmaps, which `extractImages` would skip.
   const pdf = await getDocumentProxy(new Uint8Array(bytes), {
     verbosity: 0,
+    maxImageSize: MAX_IMAGE_PIXELS,
     isOffscreenCanvasSupported: false,
     isImageDecoderSupported: false,
   });
@@ -92,12 +99,24 @@ async function transcribeScans(
       }
       // Tables stay as text, so the chunker keeps every chunk of the page as `ocr`.
       const blocks = markdownBlocks(text, page.page, { tables: false });
-      result.push({ ...toPage(page.page, blocks, true), ...(blocks.length === 0 && { empty: true }) });
+      result.push(toPage(page.page, blocks, true));
     }
     return result;
   } finally {
     await pdf.loadingTask.destroy();
   }
+}
+
+/**
+ * Numbers of the pages with little text that may have lost a scan over MAX_IMAGE_PIXELS: such a
+ * scan can leave a stamp or page number behind, so the page does not look empty.
+ */
+function droppedScans(bytes: Uint8Array, pages: RawPage[]): Set<number> {
+  const sparse = pages.filter(
+    (page) => !page.scanned && page.items.map((item) => item.str).join("").replace(/\s/g, "").length < SCANNED_MAX_TEXT_CHARS,
+  );
+  const dropped = sparse.length > 0 && declaresOversizedImage(bytes);
+  return new Set(dropped ? sparse.map((page) => page.page) : []);
 }
 
 async function parsePdfDocument(
@@ -119,7 +138,11 @@ async function parsePdfDocument(
     };
   }
 
-  const pages = await transcribeScans(bytes, buildLayout(read.pages), providers.ocr);
+  const transcribed = await transcribeScans(bytes, buildLayout(read.pages), providers.ocr);
+  const dropped = droppedScans(bytes, read.pages);
+  const pages = transcribed.map((page) =>
+    page.blocks.length === 0 || dropped.has(page.page) ? { ...page, empty: true } : page,
+  );
   const unreadable = pages.filter((page) => page.empty).length;
   return {
     totalPages: read.totalPages,

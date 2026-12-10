@@ -46,6 +46,6 @@ export interface ParsedPage {
   markdown: string;
   blocks: Block[];
   scanned: boolean;
-  /** Set when a scanned page had no readable text. */
+  /** Set by `parseDocument` when a PDF page's content could not be read. */
   empty?: boolean;
 }

@@ -1,12 +1,12 @@
 /// <reference types="node" />
 import { readFile } from "node:fs/promises";
-import { crc32, inflateSync } from "node:zlib";
+import { crc32, deflateSync, inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { chunkBlocks } from "../chunk";
 import { parseDocument, unreadablePagesWarning, type ParseProviders } from "./document";
 import { PdfParseError } from "./errors";
 import { preparePng } from "./image";
-import { makeEncryptedPdf } from "./testing/fixture-pdfs";
+import { makeEncryptedPdf, makeImagePdf } from "./testing/fixture-pdfs";
 
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -37,6 +37,30 @@ function fakes(reply: { markdown?: string; transcription?: string } = {}) {
 }
 
 const encode = (s: string): Uint8Array => new TextEncoder().encode(s);
+
+/** A white 8-bit grayscale PNG. */
+function grayPng(width: number, height: number): Buffer {
+  const chunk = (type: string, data: Buffer): Buffer => {
+    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
+    const out = Buffer.alloc(12 + data.length);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), 8 + data.length);
+    return out;
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  const raw = Buffer.alloc((width + 1) * height, 255);
+  for (let y = 0; y < height; y += 1) raw[y * (width + 1)] = 0;
+  return Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
 
 /** Reads the chunks of a PNG, checking each CRC. */
 function decodePng(png: Uint8Array) {
@@ -222,6 +246,23 @@ describe("parseDocument: scanned PDF pages", () => {
     expect(result.pages[0]).toMatchObject({ scanned: true, empty: true, blocks: [], markdown: "" });
     expect(result.warnings).toEqual(["1 page had no readable text"]);
     expect(unreadablePagesWarning(3)).toBe("3 pages had no readable text");
+  });
+
+  it.each([
+    [3000, 3900, 1, undefined],
+    [3000, 3900, 1, "Scan 001"],
+    [4000, 3100, 0, undefined],
+    [4000, 3100, 0, "Scan 001"],
+  ])("reads a %i x %i scan only under the pixel limit (stamp %#: %s)", async (width, height, ocrCalls, stamp) => {
+    const bytes = await makeImagePdf(grayPng(width, height), stamp);
+    const { providers, images, converted } = fakes({ transcription: "Scanned words." });
+
+    const result = await parseDocument(bytes, "application/pdf", providers);
+
+    expect(images).toHaveLength(ocrCalls);
+    expect(converted).toHaveLength(0);
+    expect(result.pages[0]?.empty).toBe(ocrCalls === 0 ? true : undefined);
+    expect(result.warnings).toEqual(ocrCalls === 0 ? ["1 page had no readable text"] : []);
   });
 
   it("lets an OCR failure through without falling back", async () => {
