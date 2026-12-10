@@ -1,6 +1,7 @@
 import express, { type Express } from "express";
 import { authRouter, meRouter } from "./routes/auth";
 import { authExtRouter } from "./routes/auth-ext";
+import { documentsRouter } from "./routes/documents";
 import { spikeRouter } from "./routes/spike";
 import { errorMiddleware } from "./middleware/error";
 import { originCheck } from "./middleware/origin";
@@ -23,6 +24,7 @@ export function createApp(): Express {
   api.use(authExtRouter);
   api.use(meRouter);
   api.use(conversationsRouter);
+  api.use(documentsRouter);
   // Throwaway routes for the ADR-009 spike (T-02A). Removed before the M-gate.
   api.use("/spike", spikeRouter);
 

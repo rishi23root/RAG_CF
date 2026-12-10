@@ -4,10 +4,10 @@ import type { Ctx, SourceRow } from "../types";
 
 export async function createSource(
   ctx: Ctx,
-  input: { type: SourceRow["type"]; name: string; config_json?: string; auto_sync?: number },
+  input: { id?: string; type: SourceRow["type"]; name: string; config_json?: string; auto_sync?: number },
 ): Promise<SourceRow> {
   const row: SourceRow = {
-    id: newId(),
+    id: input.id ?? newId(),
     workspace_id: ctx.workspaceId,
     type: input.type,
     name: input.name,

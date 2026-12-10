@@ -6,6 +6,7 @@ export class AppError extends Error {
     readonly code: string,
     readonly httpStatus: number,
     readonly userMessage: string,
+    readonly extra?: { documentId: string },
   ) {
     super(code);
     this.name = "AppError";
@@ -19,7 +20,7 @@ export const errorMiddleware: ErrorRequestHandler = (err: unknown, req, res, nex
   }
   const requestId = req.header("cf-ray") ?? newId();
   if (err instanceof AppError) {
-    res.status(err.httpStatus).json({ error: { code: err.code, message: err.userMessage, requestId } });
+    res.status(err.httpStatus).json({ error: { ...err.extra, code: err.code, message: err.userMessage, requestId } });
     return;
   }
   res.status(500).json({ error: { code: "INTERNAL", message: "Something went wrong.", requestId } });
