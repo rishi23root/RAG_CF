@@ -16,6 +16,8 @@ interface SeededIds {
   sourceId: string;
   spareSourceId: string;
   documentId: string;
+  externalDocumentId: string;
+  externalId: string;
   versionId: string;
   freeVersionId: string;
   chunkIds: string[];
@@ -75,6 +77,16 @@ async function seedAll(ctx: Ctx): Promise<SeededIds> {
     }),
     "document",
   );
+  const externalId = `https://example.test/${newId()}`;
+  const external = must(
+    await documents.createDocument(ctx, {
+      source_id: source.id,
+      title: "Web page",
+      mime: "text/html",
+      external_id: externalId,
+    }),
+    "external document",
+  );
   const version = must(
     await documents.createVersion(ctx, {
       document_id: doc.id,
@@ -132,6 +144,8 @@ async function seedAll(ctx: Ctx): Promise<SeededIds> {
     sourceId: source.id,
     spareSourceId: spare.id,
     documentId: doc.id,
+    externalDocumentId: external.id,
+    externalId,
     versionId: version.id,
     freeVersionId: freeVersion.id,
     chunkIds: insertedChunks.map((c) => c.id),
@@ -169,6 +183,8 @@ interface IsolationCase {
 const cases: IsolationCase[] = [
   { name: "getSource", kind: "read", run: (ctx, a) => sources.getSource(ctx, a.sourceId) },
   { name: "listSources", kind: "read", run: (ctx) => sources.listSources(ctx) },
+  { name: "getLiveSource", kind: "read", run: (ctx, a) => sources.getLiveSource(ctx, a.sourceId) },
+  { name: "listLiveSources", kind: "read", run: (ctx) => sources.listLiveSources(ctx) },
   {
     name: "updateSource",
     kind: "update",
@@ -188,6 +204,25 @@ const cases: IsolationCase[] = [
   },
   { name: "getDocument", kind: "read", run: (ctx, a) => documents.getDocument(ctx, a.documentId) },
   { name: "listDocuments", kind: "read", run: (ctx) => documents.listDocuments(ctx) },
+  {
+    name: "getDocumentByExternalId",
+    kind: "read",
+    run: (ctx, a) => documents.getDocumentByExternalId(ctx, a.sourceId, a.externalId),
+  },
+  {
+    name: "listDocumentsBySource",
+    kind: "read",
+    run: (ctx, a) => documents.listDocumentsBySource(ctx, a.sourceId),
+  },
+  {
+    name: "getWorkspaceUsage",
+    kind: "read",
+    // Usage is always an object, so the owner's non-zero usage is kept and a foreign workspace's zero is "nothing".
+    run: async (ctx) => {
+      const usage = await documents.getWorkspaceUsage(ctx);
+      return usage.documents + usage.bytes > 0 ? usage : null;
+    },
+  },
   {
     name: "updateDocument",
     kind: "update",
@@ -400,6 +435,8 @@ const EXEMPT = [
   "createReceipt",
   // The system sweep query. It is cross-workspace by design and is tested in delete.test.ts.
   "listStuckDeletions",
+  // Pure helper: parses a source row already read. It takes no ctx and touches no D1 table.
+  "parseSourceConfig",
 ];
 
 describe("repositories: coverage guard", () => {

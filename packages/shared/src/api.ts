@@ -231,3 +231,47 @@ export function receiptSummary(r: { status: "running" | "verified" | "failed"; c
 
 /** What a chat answer becomes once a document it cited is deleted (FR-72, SRS 7.6). */
 export const REDACTED_ANSWER = "[This answer cited a document that has been deleted.]";
+
+/** Sources (FR-60, FR-61). The built-in Uploads source's id is the workspace id, also a ULID. */
+export const SourceIdSchema = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+
+export const SourceSchema = z.object({
+  id: z.string(),
+  type: z.enum(["upload", "url", "crawl", "gdrive", "notion", "s3"]),
+  name: z.string(),
+  url: z.string().nullable(),
+  status: z.enum(["idle", "syncing", "error"]),
+  autoSync: z.boolean(),
+  documentCount: z.number().int().nonnegative(),
+  lastSyncedAt: z.number().nullable(),
+  lastError: z.string().nullable(),
+  createdAt: z.number(),
+});
+export type Source = z.infer<typeof SourceSchema>;
+
+export const SourceListResponseSchema = z.object({ items: z.array(SourceSchema) });
+export type SourceListResponse = z.infer<typeof SourceListResponseSchema>;
+
+/** Crawl is a later task, so only "url" is accepted here. */
+export const CreateSourceRequestSchema = z.strictObject({
+  type: z.literal("url"),
+  url: z.string().trim().min(1).max(2048),
+});
+export type CreateSourceRequest = z.input<typeof CreateSourceRequestSchema>;
+
+export const CreateSourceResponseSchema = z.object({ sourceId: z.string() });
+export type CreateSourceResponse = z.infer<typeof CreateSourceResponseSchema>;
+
+export const SyncSourceResponseSchema = z.object({ sourceId: z.string() });
+export type SyncSourceResponse = z.infer<typeof SyncSourceResponseSchema>;
+
+export const PatchSourceRequestSchema = z
+  .strictObject({
+    autoSync: z.boolean().optional(),
+    name: z.string().trim().min(1).max(200).optional(),
+  })
+  .refine((v) => v.autoSync !== undefined || v.name !== undefined, "Nothing to change.");
+export type PatchSourceRequest = z.input<typeof PatchSourceRequestSchema>;
+
+export const DeleteSourceResponseSchema = z.object({ receiptIds: z.array(z.string()) });
+export type DeleteSourceResponse = z.infer<typeof DeleteSourceResponseSchema>;

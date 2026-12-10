@@ -34,6 +34,31 @@ export function getDocument(ctx: Ctx, id: string): Promise<DocumentRow | null> {
   return getScoped<DocumentRow>(ctx, "documents", id);
 }
 
+/** The document a source made for one external item (for URL imports, the URL). Any state. */
+export async function getDocumentByExternalId(
+  ctx: Ctx,
+  sourceId: string,
+  externalId: string,
+): Promise<DocumentRow | null> {
+  const rows = await listScoped<DocumentRow>(ctx, "documents", { source_id: sourceId, external_id: externalId }, "id");
+  return rows[0] ?? null;
+}
+
+export function listDocumentsBySource(ctx: Ctx, sourceId: string): Promise<DocumentRow[]> {
+  return listScoped<DocumentRow>(ctx, "documents", { source_id: sourceId }, "created_at, id");
+}
+
+/** What counts against the quotas (FR-12): every document row, and the bytes of versions that still have a file. */
+export async function getWorkspaceUsage(ctx: Ctx): Promise<{ documents: number; bytes: number }> {
+  const row = await db()
+    .prepare(
+      "SELECT (SELECT COUNT(*) FROM documents WHERE workspace_id = ?1) AS documents, (SELECT COALESCE(SUM(size_bytes), 0) FROM document_versions WHERE workspace_id = ?1 AND r2_key IS NOT NULL) AS bytes",
+    )
+    .bind(ctx.workspaceId)
+    .first<{ documents: number; bytes: number }>();
+  return { documents: row?.documents ?? 0, bytes: row?.bytes ?? 0 };
+}
+
 export function listDocuments(ctx: Ctx): Promise<DocumentRow[]> {
   return listScoped<DocumentRow>(ctx, "documents", {}, "created_at DESC, id DESC");
 }
