@@ -15,8 +15,9 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
     cwd: fileURLToPath(new URL("..", import.meta.url)),
-    command: `pnpm dev --port ${PORT} --persist-to ${STATE}`,
-    env: { CLOUDFLARE_API_TOKEN: "" },
+    // The state path goes through the environment, so the shell never reads it as part of the command.
+    command: `pnpm dev --port ${PORT} --persist-to "$E2E_STATE"`,
+    env: { CLOUDFLARE_API_TOKEN: "", E2E_STATE: STATE },
     url: `${BASE_URL}/api/health`,
     timeout: 600_000,
     reuseExistingServer: false,
