@@ -89,7 +89,7 @@ export type ConversationDetailResponse = z.infer<typeof ConversationDetailRespon
 const UNTITLED = "Untitled";
 const TITLE_MAX = 60;
 
-/** Title for a conversation, taken from its first question (FR-29). Pure: no LLM call. */
+/** Title for a conversation, taken from its first question. Pure: no LLM call. */
 export function titleFromQuestion(question: string): string {
   const collapsed = question.replace(/\s+/g, " ").trim();
   if (collapsed === "") return UNTITLED;

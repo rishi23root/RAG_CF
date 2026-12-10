@@ -28,6 +28,13 @@ const parseJson = express.json({ limit: "16kb" });
 
 // Parses the body for these routes only. A router-wide parser would consume streams other routers read.
 const jsonBody: RequestHandler = (req, res, next) => {
+  // express.json skips other content types, so a body sent as text/plain would be ignored silently.
+  // req.is() returns null when there is no body; a Content-Length of 0 is no body either.
+  const sentBody = req.headers["content-length"] !== "0";
+  if (req.is("application/json") === false && sentBody) {
+    next(new AppError("VALIDATION", 400, "Request body must be valid JSON."));
+    return;
+  }
   parseJson(req, res, (err?: unknown) => {
     if (err) {
       next(new AppError("VALIDATION", 400, "Request body must be valid JSON."));

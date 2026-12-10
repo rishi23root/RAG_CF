@@ -9,7 +9,6 @@ import * as conversations from "../../src/db/repos/conversations";
 
 const BASE = "http://localhost:8787";
 let ipCounter = 0;
-let siteverifyOk = true;
 
 function ip(): string {
   ipCounter += 1;
@@ -143,12 +142,11 @@ async function createConversation(acc: Account, body?: unknown): Promise<Convers
 }
 
 beforeEach(() => {
-  siteverifyOk = true;
   const real = globalThis.fetch.bind(globalThis);
   vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
     const url = input instanceof Request ? input.url : String(input);
     if (url.startsWith("https://challenges.cloudflare.com/")) {
-      return Promise.resolve(Response.json({ success: siteverifyOk }));
+      return Promise.resolve(Response.json({ success: true }));
     }
     return real(input, init);
   });
@@ -331,6 +329,53 @@ describe("conversations API", () => {
       code: "VALIDATION",
       message: "Request body must be valid JSON.",
     });
+  });
+
+  it("refuses a body sent with a non-JSON content type and writes nothing", async () => {
+    const a = await account();
+    const [docId] = await seedDocs(a.ctx, 1);
+    const conv = await createConversation(a);
+    const raw = (method: string, path: string) =>
+      exports.default.fetch(
+        new Request(BASE + path, {
+          method,
+          headers: { "CF-Connecting-IP": a.client.ip, Origin: BASE, "Content-Type": "text/plain", Cookie: a.cookie },
+          body: JSON.stringify({ scope: { documentIds: [docId] } }),
+        }),
+      );
+    const before = await count("SELECT count(*) AS n FROM conversations WHERE user_id = ?", a.ctx.userId);
+
+    const post = await raw("POST", "/api/conversations");
+    expect(post.status).toBe(400);
+    expect(await errorOf(post)).toEqual({ code: "VALIDATION", message: "Request body must be valid JSON." });
+    expect(await count("SELECT count(*) AS n FROM conversations WHERE user_id = ?", a.ctx.userId)).toBe(before);
+
+    const patch = await raw("PATCH", `/api/conversations/${conv.id}`);
+    expect(patch.status).toBe(400);
+    expect(await errorOf(patch)).toEqual({ code: "VALIDATION", message: "Request body must be valid JSON." });
+    const row = await env.DB.prepare("SELECT scope_json FROM conversations WHERE id = ?").bind(conv.id).first<{ scope_json: string }>();
+    expect(row?.scope_json).toBe('{"all":true}');
+  });
+
+  it("creates an all-scope conversation for a POST with no body", async () => {
+    const a = await account();
+    const plain = await exports.default.fetch(
+      new Request(BASE + "/api/conversations", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": a.client.ip, Origin: BASE, Cookie: a.cookie },
+      }),
+    );
+    expect(plain.status).toBe(201);
+    expect(await plain.json()).toMatchObject({ scope: { all: true } });
+
+    const zeroLength = await exports.default.fetch(
+      new Request(BASE + "/api/conversations", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": a.client.ip, Origin: BASE, Cookie: a.cookie, "Content-Length": "0" },
+      }),
+    );
+    expect(zeroLength.status).toBe(201);
+    expect(await zeroLength.json()).toMatchObject({ scope: { all: true } });
   });
 
   it("needs a session on all five endpoints", async () => {

@@ -88,9 +88,9 @@ export async function createMessage(
   const patch: Partial<Pick<ConversationRow, "title">> = {};
   if (input.role === "user") {
     const conversation = await getConversation(ctx, input.conversation_id);
-    const messages = await listMessages(ctx, input.conversation_id);
-    if (conversation?.title === "Untitled" && messages[0]?.id === row.id) {
-      patch.title = titleFromQuestion(input.content);
+    if (conversation?.title === "Untitled") {
+      const messages = await listMessages(ctx, input.conversation_id);
+      if (messages[0]?.id === row.id) patch.title = titleFromQuestion(input.content);
     }
   }
   await updateConversation(ctx, input.conversation_id, patch);
