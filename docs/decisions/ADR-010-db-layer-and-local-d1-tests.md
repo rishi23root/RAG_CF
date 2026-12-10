@@ -1,6 +1,6 @@
 # ADR-010: Workspace-scoped DB layer and local D1 tests
 
-**Status:** Accepted, 10 Dec 2026. Issue #10 (T-04), PR #50. The remote migration run is pending Cloudflare credentials.
+**Status:** Accepted, 10 Dec 2026. Issue #10 (T-04), PR #50. The first remote migration run belongs to the deploy task (issue #34, T-28).
 
 ## Decision
 

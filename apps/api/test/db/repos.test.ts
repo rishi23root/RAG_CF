@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { newId } from "../../src/lib/ids";
 import type { Ctx } from "../../src/db/types";
 import * as workspaces from "../../src/db/repos/workspaces";
@@ -8,7 +8,6 @@ import * as documents from "../../src/db/repos/documents";
 import * as chunks from "../../src/db/repos/chunks";
 import * as conversations from "../../src/db/repos/conversations";
 import * as receipts from "../../src/db/repos/receipts";
-import { insertStatement } from "../../src/db/scoped";
 
 // Test storage is shared across tests and files, so every seed uses fresh ids and never assumes an empty table.
 
@@ -415,29 +414,30 @@ describe("repositories: guarded inserts", () => {
     expect(await snapshot(ctxA.workspaceId)).toBe(before);
   });
 
-  it("a guarded chunk statement whose parent is missing reports zero changes", async () => {
+  it("insertChunks returns no row when the version is deleted before the batch runs", async () => {
     const ctxA = await seedCtx();
     const idsA = await seedAll(ctxA);
-    const before = await snapshot(ctxA.workspaceId);
-    const documentId = (await documents.getVersion(ctxA, idsA.versionId))?.document_id;
-    if (!documentId) throw new Error("seed failed: version document");
 
-    const stmt = insertStatement(
-      ctxA,
-      "chunks",
-      {
-        id: newId(),
-        document_id: documentId,
-        version_id: idsA.versionId,
-        ordinal: 0,
-        kind: "text",
-        text: "x",
-        token_count: 1,
-      },
-      { table: "document_versions", id: newId() },
-    );
-    const results = await env.DB.batch([stmt]);
-    expect(results[0]?.meta.changes).toBe(0);
-    expect(await snapshot(ctxA.workspaceId)).toBe(before);
+    // Stage the race: the version is still there for the read, and gone when the inserts run.
+    const realBatch = env.DB.batch.bind(env.DB);
+    const batch = vi.spyOn(env.DB, "batch").mockImplementationOnce(async (statements) => {
+      await env.DB.prepare("delete from document_versions where id = ?")
+        .bind(idsA.freeVersionId)
+        .run();
+      return realBatch(statements);
+    });
+    try {
+      const rows = await chunks.insertChunks(ctxA, idsA.freeVersionId, [
+        { ordinal: 0, kind: "text", text: `late ${newId()}`, token_count: 2 },
+      ]);
+      expect(batch).toHaveBeenCalledTimes(1);
+      expect(rows).toEqual([]);
+    } finally {
+      batch.mockRestore();
+    }
+    const stored = await env.DB.prepare("select count(*) as n from chunks where version_id = ?")
+      .bind(idsA.freeVersionId)
+      .first<{ n: number }>();
+    expect(stored?.n).toBe(0);
   });
 });
