@@ -16,7 +16,7 @@
     "seed:demo": "tsx scripts/seed-demo.ts",
     "db:migrate:local": "wrangler d1 migrations apply DB --local -c wrangler.jsonc",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote -c wrangler.jsonc",
-    "cf:types": "wrangler types packages/shared/src/cloudflare-env.d.ts -c wrangler.jsonc",
+    "cf:types": "wrangler types packages/shared/src/cloudflare-env.d.ts -c wrangler.jsonc --env-interface CloudflareEnv",
     "check:config": "tsx scripts/check-single-config.ts",
     "typecheck": "pnpm -r run typecheck",
     "lint": "eslint .",

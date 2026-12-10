@@ -40,8 +40,9 @@
 
   // namespace_id is an account-unique integer we choose, not a provisioned resource.
   "ratelimits": [
-    { "name": "RL_AUTH", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } },
-    { "name": "RL_UPLOAD", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } },
+    { "name": "RL_AUTH", "namespace_id": "1001", "simple": { "limit": 10, "period": 60 } }, // sign-in
+    { "name": "RL_SIGNUP", "namespace_id": "1004", "simple": { "limit": 5, "period": 60 } },
+    { "name": "RL_UPLOAD", "namespace_id": "1002", "simple": { "limit": 10, "period": 60 } }, // uploads and URL imports (separate key prefixes)
     { "name": "RL_CHAT", "namespace_id": "1003", "simple": { "limit": 20, "period": 60 } }
   ],
 
