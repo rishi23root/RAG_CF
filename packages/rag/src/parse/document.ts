@@ -4,13 +4,8 @@ import { PdfParseError } from "./errors";
 import { preparePng } from "./image";
 import { buildLayout } from "./layout";
 import { assignCaptions, blockMarkdown } from "./markdown";
-import {
-  declaresOversizedImage,
-  MAX_IMAGE_PIXELS,
-  readPdfPages,
-  SCANNED_MAX_TEXT_CHARS,
-  type ReadPdfOptions,
-} from "./pdf";
+import { MAX_PAGE_IMAGE_PIXELS } from "./page-images";
+import { readPdfPages, SCANNED_MAX_TEXT_CHARS, type ReadPdfOptions } from "./pdf";
 import type { Block, ParsedPage, RawPage } from "./types";
 
 /** The models the parser needs. `Providers` from `@docchat/providers` satisfies it. */
@@ -79,7 +74,7 @@ async function transcribeScans(
   // Both flags make pdf.js hand out pixels, not bitmaps, which `extractImages` would skip.
   const pdf = await getDocumentProxy(new Uint8Array(bytes), {
     verbosity: 0,
-    maxImageSize: MAX_IMAGE_PIXELS,
+    maxImageSize: MAX_PAGE_IMAGE_PIXELS,
     isOffscreenCanvasSupported: false,
     isImageDecoderSupported: false,
   });
@@ -91,6 +86,8 @@ async function transcribeScans(
         continue;
       }
       const images = await extractImages(pdf, page.page, { format: "rgba" });
+      // pdf.js keeps a page's decoded images until the page is released.
+      (await pdf.getPage(page.page)).cleanup();
       const [largest] = images.sort((a, b) => b.width * b.height - a.width * a.height);
       let text = "";
       if (largest) {
@@ -107,16 +104,10 @@ async function transcribeScans(
   }
 }
 
-/**
- * Numbers of the pages with little text that may have lost a scan over MAX_IMAGE_PIXELS: such a
- * scan can leave a stamp or page number behind, so the page does not look empty.
- */
-function droppedScans(bytes: Uint8Array, pages: RawPage[]): Set<number> {
-  const sparse = pages.filter(
-    (page) => !page.scanned && page.items.map((item) => item.str).join("").replace(/\s/g, "").length < SCANNED_MAX_TEXT_CHARS,
-  );
-  const dropped = sparse.length > 0 && declaresOversizedImage(bytes);
-  return new Set(dropped ? sparse.map((page) => page.page) : []);
+/** A page whose images were skipped and that has little text was probably a scan. */
+function isUnreadScan(page: RawPage): boolean {
+  const text = page.items.map((item) => item.str).join("").replace(/\s/g, "");
+  return page.imagesSkipped === true && text.length < SCANNED_MAX_TEXT_CHARS;
 }
 
 async function parsePdfDocument(
@@ -139,9 +130,9 @@ async function parsePdfDocument(
   }
 
   const transcribed = await transcribeScans(bytes, buildLayout(read.pages), providers.ocr);
-  const dropped = droppedScans(bytes, read.pages);
+  const unread = new Set(read.pages.filter(isUnreadScan).map((page) => page.page));
   const pages = transcribed.map((page) =>
-    page.blocks.length === 0 || dropped.has(page.page) ? { ...page, empty: true } : page,
+    page.blocks.length === 0 || unread.has(page.page) ? { ...page, empty: true } : page,
   );
   const unreadable = pages.filter((page) => page.empty).length;
   return {

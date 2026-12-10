@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { makeEncryptedPdf, makePagedPdf } from "./testing/fixture-pdfs";
+import { makeEncryptedPdf, makeFixturePdf, makeGrayPng, makeImagePdf, makePagedPdf } from "./testing/fixture-pdfs";
 
 const WORKER_MEMORY_LIMIT_BYTES = 128 * 1024 * 1024;
 const PDF_PAGE_COUNT = 300;
@@ -217,6 +217,20 @@ describe("parsePdf in the Workers runtime", () => {
       const measured = heap.totalSize + heap.backingStorageSize + heap.embedderHeapUsedSize;
       expect(measured, `Worker heap ${measured} bytes`).toBeGreaterThan(0);
       expect(measured, `Worker heap ${measured} bytes`).toBeLessThan(WORKER_MEMORY_LIMIT_BYTES);
+    },
+    60_000,
+  );
+
+  // A failure to write a page out inside the Worker would make every scan look over the limit.
+  it(
+    "still finds a scan, and skips a page whose images together pass the limit",
+    async () => {
+      const scan = await postPdf(await makeFixturePdf("scanned"), "from=1&count=1");
+      const png = makeGrayPng(3000, 3900);
+      const heavy = await postPdf(await makeImagePdf([[png, png, png]]), "from=1&count=1");
+
+      expect(scan.body).toMatchObject({ pages: [{ scanned: true }] });
+      expect(heavy.body).toMatchObject({ pages: [{ scanned: false, blockCount: 0 }] });
     },
     60_000,
   );
