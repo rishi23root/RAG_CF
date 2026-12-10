@@ -1,12 +1,14 @@
 /// <reference types="node" />
 import { readFile } from "node:fs/promises";
-import { crc32, deflateSync, inflateSync } from "node:zlib";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
+import { crc32, inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { chunkBlocks } from "../chunk";
 import { parseDocument, unreadablePagesWarning, type ParseProviders } from "./document";
 import { PdfParseError } from "./errors";
 import { preparePng } from "./image";
-import { makeEncryptedPdf, makeImagePdf } from "./testing/fixture-pdfs";
+import { makeEncryptedPdf, makeGrayPng, makeImagePdf, makeInlineImagePdf } from "./testing/fixture-pdfs";
 
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -37,30 +39,6 @@ function fakes(reply: { markdown?: string; transcription?: string } = {}) {
 }
 
 const encode = (s: string): Uint8Array => new TextEncoder().encode(s);
-
-/** A white 8-bit grayscale PNG. */
-function grayPng(width: number, height: number): Buffer {
-  const chunk = (type: string, data: Buffer): Buffer => {
-    const body = Buffer.concat([Buffer.from(type, "ascii"), data]);
-    const out = Buffer.alloc(12 + data.length);
-    out.writeUInt32BE(data.length, 0);
-    body.copy(out, 4);
-    out.writeUInt32BE(crc32(body), 8 + data.length);
-    return out;
-  };
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width, 0);
-  header.writeUInt32BE(height, 4);
-  header[8] = 8;
-  const raw = Buffer.alloc((width + 1) * height, 255);
-  for (let y = 0; y < height; y += 1) raw[y * (width + 1)] = 0;
-  return Buffer.concat([
-    Buffer.from("89504e470d0a1a0a", "hex"),
-    chunk("IHDR", header),
-    chunk("IDAT", deflateSync(raw)),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
-}
 
 /** Reads the chunks of a PNG, checking each CRC. */
 function decodePng(png: Uint8Array) {
@@ -254,7 +232,7 @@ describe("parseDocument: scanned PDF pages", () => {
     [4000, 3100, 0, undefined],
     [4000, 3100, 0, "Scan 001"],
   ])("reads a %i x %i scan only under the pixel limit (stamp %#: %s)", async (width, height, ocrCalls, stamp) => {
-    const bytes = await makeImagePdf(grayPng(width, height), stamp);
+    const bytes = await makeImagePdf([[makeGrayPng(width, height)]], stamp);
     const { providers, images, converted } = fakes({ transcription: "Scanned words." });
 
     const result = await parseDocument(bytes, "application/pdf", providers);
@@ -263,6 +241,79 @@ describe("parseDocument: scanned PDF pages", () => {
     expect(converted).toHaveLength(0);
     expect(result.pages[0]?.empty).toBe(ocrCalls === 0 ? true : undefined);
     expect(result.warnings).toEqual(ocrCalls === 0 ? ["1 page had no readable text"] : []);
+  });
+
+  it.each([
+    ["image objects", () => makeImagePdf([[0, 1, 2].map(() => makeGrayPng(3000, 3900))])],
+    ["inline images", async () => makeInlineImagePdf(3, 3000, 3900)],
+  ])("does not decode a page whose %s together pass the limit", async (_kind, make) => {
+    const bytes = await make();
+    const { providers, images, converted } = fakes({ transcription: "Scanned words." });
+    const base = process.memoryUsage().arrayBuffers;
+    let peak = base;
+    const sample = (): void => void (peak = Math.max(peak, process.memoryUsage().arrayBuffers));
+    const timer = setInterval(sample, 1);
+
+    const result = await parseDocument(bytes, "application/pdf", providers).finally(() => clearInterval(timer));
+    sample();
+
+    expect(peak - base).toBeLessThan(64 * 1024 * 1024);
+    expect(images).toHaveLength(0);
+    expect(converted).toHaveLength(0);
+    expect(result.pages[0]).toMatchObject({ scanned: false, empty: true });
+    expect(result.warnings).toEqual(["1 page had no readable text"]);
+  });
+
+  it("reads two images on one page that together stay under the limit", async () => {
+    const bytes = await makeImagePdf([[makeGrayPng(2000, 2500), makeGrayPng(2000, 2500)]]);
+    const { providers, images } = fakes({ transcription: "Scanned words." });
+
+    const result = await parseDocument(bytes, "application/pdf", providers);
+
+    expect(images).toHaveLength(1);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("counts the limit per page, not per document", async () => {
+    const bytes = await makeImagePdf([1, 2, 3].map(() => [makeGrayPng(3000, 2500)]));
+    const { providers, images } = fakes({ transcription: "Scanned words." });
+
+    const result = await parseDocument(bytes, "application/pdf", providers);
+
+    expect(images).toHaveLength(3);
+    expect(result.warnings).toEqual([]);
+  });
+
+  it("releases each scanned page's images before the next page", async () => {
+    setFlagsFromString("--expose-gc");
+    const collect = runInNewContext("gc") as () => void;
+    const bytes = await makeImagePdf([0, 1, 2, 3, 4, 5].map((i) => [makeGrayPng(2480, 3500 - i)]));
+    const live: number[] = [];
+    const { providers } = fakes();
+    providers.ocr.transcribe = async () => {
+      collect();
+      live.push(process.memoryUsage().arrayBuffers);
+      return "Scanned words.";
+    };
+
+    await parseDocument(bytes, "application/pdf", providers);
+
+    // One decoded page is over 25 MB.
+    expect(live).toHaveLength(6);
+    expect(live[5]! - live[0]!).toBeLessThan(32 * 1024 * 1024);
+  }, 30_000);
+
+  it("keeps the text of a page whose images are over the limit, without a warning", async () => {
+    const line = "This page has a long line of text of its own.";
+    const bytes = await makeImagePdf([[makeGrayPng(3000, 3900), makeGrayPng(3000, 3900)]], line);
+    const { providers, images } = fakes();
+
+    const result = await parseDocument(bytes, "application/pdf", providers);
+
+    expect(images).toHaveLength(0);
+    expect(result.pages[0]?.markdown).toContain(line);
+    expect(result.pages[0]?.empty).toBeUndefined();
+    expect(result.warnings).toEqual([]);
   });
 
   it("lets an OCR failure through without falling back", async () => {

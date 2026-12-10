@@ -15,6 +15,8 @@ export interface RawPage {
   width: number;
   height: number;
   scanned: boolean;
+  /** Set when the page's images are too large to decode; only its text was read. */
+  imagesSkipped?: boolean;
   items: TextItem[];
 }
 

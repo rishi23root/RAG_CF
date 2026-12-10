@@ -13,3 +13,9 @@ Places where an AI suggestion was wrong: what it suggested, how it was caught, t
 - **Suggested:** the plan for the SQL helper allowed identifiers matching `/^[a-z_]+$/`.
 - **Caught:** the repository tests. `r2_key` and `sha256` contain digits, so creating a version threw.
 - **Fix:** the pattern is `/^[a-z0-9_]+$/`.
+
+## 11 Dec 2026: image limit per image, not per page (T-10)
+
+- **Suggested:** cap each image at 12 million pixels, then let unpdf extract the page's images and pick the largest.
+- **Caught:** review. pdf.js decodes every image on a page as it reads it, so three images under the cap reached 257 MB. Measuring the fix also showed that scanned pages were never released, growing 26 MB a page.
+- **Fix:** add up the page's declared image pixels before anything is decoded (ADR-014), and release each page after extracting it.

@@ -2,7 +2,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { crc32 } from "node:zlib";
+import { crc32, deflateSync } from "node:zlib";
 import PDFDocument from "pdfkit";
 
 /** The six committed fixtures under fixtures/pdfs/. */
@@ -530,13 +530,70 @@ export function makeEncryptedPdf(kind: "user" | "owner"): Promise<Uint8Array> {
   }, security);
 }
 
-/** A one-page PDF of the given image over the whole page, with an optional short stamp; not committed. */
-export function makeImagePdf(image: Buffer, stamp?: string): Promise<Uint8Array> {
+/** A white 8-bit grayscale PNG; not committed. */
+export function makeGrayPng(width: number, height: number): Buffer {
+  const raw = Buffer.alloc((width + 1) * height, 255);
+  for (let row = 0; row < height; row += 1) raw[row * (width + 1)] = 0;
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  return Buffer.concat([
+    PNG_SIGNATURE,
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", deflateSync(raw)),
+    pngChunk("IEND", new Uint8Array(0)),
+  ]);
+}
+
+/** One page per entry, each image over the whole page, with an optional line of text; not committed. */
+export function makeImagePdf(pages: Buffer[][], text?: string): Promise<Uint8Array> {
   return renderPdf((doc) => {
-    doc.addPage();
-    doc.image(image, 0, 0, { width: A4_WIDTH, height: A4_HEIGHT });
-    if (stamp !== undefined) write(doc, stamp, 500, 20, 8);
+    for (const images of pages) {
+      doc.addPage();
+      for (const image of images) doc.image(image, 0, 0, { width: A4_WIDTH, height: A4_HEIGHT });
+      if (text !== undefined) write(doc, text, LEFT, 20, 8);
+    }
   });
+}
+
+/** A one-page PDF with `count` gray inline images in its content stream; not committed. */
+export function makeInlineImagePdf(count: number, width: number, height: number): Uint8Array {
+  const data = deflateSync(Buffer.alloc(width * height, 255));
+  const image = Buffer.concat([
+    Buffer.from(`q 595 0 0 842 0 0 cm BI /W ${width} /H ${height} /CS /G /BPC 8 /F /Fl /L ${data.length} ID `),
+    data,
+    Buffer.from(" EI Q\n"),
+  ]);
+  const content = deflateSync(Buffer.concat(Array.from({ length: count }, () => image)));
+  const objects = [
+    Buffer.from("<< /Type /Catalog /Pages 2 0 R >>"),
+    Buffer.from("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+    Buffer.from("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << >> >>"),
+    Buffer.concat([
+      Buffer.from(`<< /Length ${content.length} /Filter /FlateDecode >>\nstream\n`),
+      content,
+      Buffer.from("\nendstream"),
+    ]),
+  ];
+
+  const parts = [Buffer.from("%PDF-1.7\n")];
+  const offsets: number[] = [];
+  let at = parts[0]!.length;
+  objects.forEach((body, index) => {
+    const object = Buffer.concat([Buffer.from(`${index + 1} 0 obj\n`), body, Buffer.from("\nendobj\n")]);
+    offsets.push(at);
+    at += object.length;
+    parts.push(object);
+  });
+  const entries = offsets.map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`).join("");
+  parts.push(
+    Buffer.from(
+      `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n${entries}` +
+        `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${at}\n%%EOF\n`,
+    ),
+  );
+  return new Uint8Array(Buffer.concat(parts));
 }
 
 /** pageCount A4 pages, each with a heading and 12 body lines; not committed. */
