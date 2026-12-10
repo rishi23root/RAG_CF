@@ -7,7 +7,7 @@ import { DocumentDetailSchema, type ChatEvent, type DocumentDetail } from "@docc
 import { setIngestDepsForTests } from "../../src/lib/ingest-deps";
 import { LocalSourceChatModel } from "../../src/lib/local-fakes";
 import { answerQuestion } from "../../src/services/answer";
-import { generateInsights, setInsightModelsForTests, type InsightDeps } from "../../src/services/insights";
+import { generateInsights, markInsightsFailed, setInsightModelsForTests, type InsightDeps } from "../../src/services/insights";
 import { createConversation } from "../../src/db/repos/conversations";
 import { insertChunks } from "../../src/db/repos/chunks";
 import type { Ctx } from "../../src/db/types";
@@ -422,6 +422,19 @@ describe("document insights", { timeout: 90_000 }, () => {
     const outcome = await generateInsights(ctxOf(user), depsFor(thinking), { documentId: up.documentId, versionId: up.versionId });
 
     expect(outcome).toBe("skipped");
+    expect(await insightRowsOf(up.versionId)).toEqual([]);
+  });
+
+  it("keeps no row when the failure fallback runs for a version that is no longer active", async () => {
+    const user = await newUser();
+    const up = await readyDocument(user, new ScriptedChat(replyWith(GOOD_PARTS)));
+    const target = { documentId: up.documentId, versionId: up.versionId };
+
+    await markInsightsFailed(ctxOf(user), target);
+    expect((await insightRowsOf(up.versionId))[0]?.status).toBe("failed");
+
+    await env.DB.prepare("UPDATE documents SET active_version_id = NULL WHERE id = ?").bind(up.documentId).run();
+    await markInsightsFailed(ctxOf(user), target);
     expect(await insightRowsOf(up.versionId)).toEqual([]);
   });
 

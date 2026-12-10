@@ -180,8 +180,13 @@ async function produce(ctx: Ctx, deps: InsightDeps, target: InsightTarget): Prom
   return { summary, outline, keyFacts, questions };
 }
 
-export async function markInsightsFailed(ctx: Ctx, versionId: string): Promise<void> {
-  await updateInsight(ctx, versionId, {
+/** Records a failed run on the insight row. A version that is no longer the active one keeps no row. */
+export async function markInsightsFailed(ctx: Ctx, target: InsightTarget): Promise<void> {
+  if (!(await isCurrent(ctx, target))) {
+    await deleteInsight(ctx, target.versionId);
+    return;
+  }
+  await updateInsight(ctx, target.versionId, {
     status: "failed",
     summary: null,
     outline_json: null,
@@ -221,7 +226,7 @@ async function run(ctx: Ctx, deps: InsightDeps, target: InsightTarget): Promise<
     return skipped;
   }
   if (content === null) {
-    await markInsightsFailed(ctx, target.versionId);
+    await markInsightsFailed(ctx, target);
     return { outcome: "failed", facts: 0 };
   }
   await updateInsight(ctx, target.versionId, {

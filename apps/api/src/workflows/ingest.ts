@@ -428,7 +428,7 @@ export class IngestVersionWorkflow extends WorkflowEntrypoint<CloudflareEnv, Ing
       }));
     } catch {
       await step.do("insights-failed", STEP, async (): Promise<{ failed: boolean }> => {
-        await markInsightsFailed(ctx, versionId);
+        await markInsightsFailed(ctx, { documentId, versionId });
         return { failed: true };
       });
     }
