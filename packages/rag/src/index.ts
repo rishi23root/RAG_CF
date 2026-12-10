@@ -1,1 +1,2 @@
 export { type Chunk, type ChunkPage, chunkBlocks } from "./chunk";
+export * from "./retrieve";
