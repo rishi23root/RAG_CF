@@ -19,6 +19,8 @@ export const LOG_FIELDS = [
   "batches",
   "attempt",
   "vectors",
+  "topScore",
+  "refused",
   "durationMs",
 ] as const;
 

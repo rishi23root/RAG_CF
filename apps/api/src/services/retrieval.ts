@@ -1,7 +1,18 @@
 // Hybrid retrieval (SRS 6.5). Vectorize and FTS only propose candidates; D1 decides what may be used.
 
-import { RETRIEVAL_LIMITS, reciprocalRankFusion, sanitizeFtsQuery, selectNeighbours, type RankedItem } from "@docchat/rag";
-import type { EmbeddingProvider } from "@docchat/providers";
+import {
+  RETRIEVAL_LIMITS,
+  decideEvidence,
+  reciprocalRankFusion,
+  rareTermsMatch,
+  sanitizeFtsQuery,
+  selectEvidence,
+  selectNeighbours,
+  type GateDecision,
+  type GateThresholds,
+  type RankedItem,
+} from "@docchat/rag";
+import type { EmbeddingProvider, Reranker } from "@docchat/providers";
 import * as chunkRepo from "../db/repos/chunks";
 import type { GateReason } from "../db/repos/chunks";
 import * as documentRepo from "../db/repos/documents";
@@ -166,6 +177,65 @@ export async function retrieve(ctx: Ctx, deps: RetrievalDeps, input: RetrievalIn
   }
 
   return { status: "ok", chunks, dropped, counts };
+}
+
+export interface EvidenceDeps extends RetrievalDeps {
+  reranker: Reranker;
+  thresholds: GateThresholds;
+}
+
+export interface EvidenceSource extends RetrievedChunk {
+  rerankScore: number;
+}
+
+export type EvidenceResult =
+  | { status: "empty_scope" }
+  | { status: "ok"; decision: GateDecision; sources: EvidenceSource[] };
+
+/** The text the reranker scores: the form ingestion embeds, the context prefix then the text. */
+function passageOf(chunk: RetrievedChunk): string {
+  return chunk.contextPrefix ? `${chunk.contextPrefix}\n\n${chunk.text}` : chunk.text;
+}
+
+/**
+ * Retrieves candidates, reranks them, keeps the best and decides whether the evidence may be answered (FR-39).
+ * Nothing here calls the LLM: a refuse or low decision is final before any generation.
+ */
+export async function retrieveEvidence(ctx: Ctx, deps: EvidenceDeps, input: RetrievalInput): Promise<EvidenceResult> {
+  const started = Date.now();
+  const retrieved = await retrieve(ctx, deps, input);
+  if (retrieved.status === "empty_scope") return { status: "empty_scope" };
+
+  const scored: EvidenceSource[] = [];
+  if (retrieved.chunks.length > 0) {
+    const ranked = await deps.reranker.rerank(input.question, retrieved.chunks.map(passageOf));
+    for (const hit of ranked) {
+      const chunk = retrieved.chunks[hit.index];
+      if (chunk) scored.push({ ...chunk, rerankScore: hit.score });
+    }
+  }
+  const topScore = scored.length > 0 ? Math.max(...scored.map((s) => s.rerankScore)) : 0;
+  const sources = selectEvidence(scored, deps.thresholds.rerankMin);
+
+  // Keyword escape: a weak top score is answerable only when every rare term of the question is in an active chunk.
+  let rareTermHit = false;
+  if (sources.length > 0 && topScore < deps.thresholds.refuse) {
+    const match = rareTermsMatch(input.question);
+    if (match !== null) {
+      const hits = await chunkRepo.ftsSearch(ctx, match, input.documentIds ?? null, 1);
+      rareTermHit = hits.length > 0;
+    }
+  }
+
+  const decision = decideEvidence({ scores: sources.map((s) => s.rerankScore), rareTermHit }, deps.thresholds);
+  log("retrieval.gate", {
+    workspaceId: ctx.workspaceId,
+    topScore,
+    refused: decision === "refuse" ? 1 : 0,
+    count: sources.length,
+    durationMs: Date.now() - started,
+  });
+  return { status: "ok", decision, sources };
 }
 
 /** Neighbours (ordinal -1 and +1) of the top hits that continue a table or share a heading, within the budget. */
