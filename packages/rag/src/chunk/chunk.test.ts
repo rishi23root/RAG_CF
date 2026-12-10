@@ -1,0 +1,221 @@
+import { describe, expect, it } from "vitest";
+import type { Block } from "../parse/types";
+import { type Chunk, type ChunkPage, chunkBlocks } from "./chunk";
+
+const MAX = 700;
+const bbox = { x: 0, y: 0, width: 0, height: 0 };
+const tokens = (s: string): number => Math.ceil(s.length / 4);
+
+const para = (text: string): Block => ({ type: "para", text, bbox });
+const heading = (level: number, text: string): Block => ({ type: "heading", level, text, bbox });
+const table = (rows: string[][], caption: string, page = 1): Block => ({
+  type: "table",
+  rows,
+  caption,
+  page_start: page,
+  page_end: page,
+  bbox,
+});
+const page = (n: number, blocks: Block[], scanned = false): ChunkPage => ({
+  page: n,
+  blocks,
+  scanned,
+});
+
+/** Sentences of about 16 tokens each, numbered so each is unique. */
+function sentences(count: number, from = 1): string {
+  return Array.from(
+    { length: count },
+    (_, i) => `Sentence ${from + i} describes one fact about the fund in plain words.`,
+  ).join(" ");
+}
+
+const FEE_ROWS: string[][] = [
+  ["Plan", "Monthly fee", "Setup fee"],
+  ...Array.from({ length: 212 }, (_, i) => [`Plan ${i + 1}`, `$${i + 1}.00`, `$${i + 10}.00`]),
+];
+
+describe("chunkBlocks: sizes", () => {
+  it("never produces a text chunk over 700 tokens", () => {
+    const chunks = chunkBlocks([page(1, [para(sentences(300))])], { title: "Guide" });
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) {
+      expect(c.tokenCount).toBeLessThanOrEqual(MAX);
+      expect(tokens(c.text)).toBeLessThanOrEqual(MAX);
+    }
+  });
+
+  it("keeps chunks under 700 tokens when a sentence has no punctuation", () => {
+    const longWords = "word ".repeat(1000).trim();
+    const hardCut = "x".repeat(5000);
+    const chunks = chunkBlocks([page(1, [para(longWords), para(hardCut)])], { title: "Guide" });
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) expect(tokens(c.text)).toBeLessThanOrEqual(MAX);
+  });
+});
+
+describe("chunkBlocks: overlap", () => {
+  it("overlaps consecutive text chunks by 60 to 120 tokens, starting on a sentence", () => {
+    const chunks = chunkBlocks([page(1, [para(sentences(200))])], { title: "Guide" });
+    expect(chunks.length).toBeGreaterThan(2);
+    for (let i = 0; i + 1 < chunks.length; i += 1) {
+      const current = chunks[i]!.text;
+      const next = chunks[i + 1]!.text;
+      expect(next.startsWith("Sentence ")).toBe(true);
+      const start = current.indexOf(next.slice(0, 20));
+      expect(start).toBeGreaterThan(0);
+      const shared = current.slice(start);
+      expect(next.startsWith(shared)).toBe(true);
+      expect(tokens(shared)).toBeGreaterThanOrEqual(60);
+      expect(tokens(shared)).toBeLessThanOrEqual(120);
+    }
+  });
+});
+
+describe("chunkBlocks: headings", () => {
+  it("never puts content from both sides of a level 1 or 2 heading in one chunk", () => {
+    const chunks = chunkBlocks(
+      [
+        page(1, [
+          heading(1, "Alpha section"),
+          para("Alpha body text."),
+          heading(2, "Beta part"),
+          para("Beta body text."),
+        ]),
+      ],
+      { title: "Guide" },
+    );
+    const withAlpha = chunks.filter((c) => c.text.includes("Alpha body"));
+    expect(withAlpha).toHaveLength(1);
+    expect(withAlpha[0]!.text).not.toContain("Beta");
+    expect(chunks.some((c) => c.text.includes("Beta body"))).toBe(true);
+  });
+
+  it("does not split at a level 3 heading", () => {
+    const chunks = chunkBlocks(
+      [page(1, [heading(1, "Top"), para("First point."), heading(3, "Deep"), para("Second point.")])],
+      { title: "Guide" },
+    );
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]!.text).toContain("First point.");
+    expect(chunks[0]!.text).toContain("Second point.");
+  });
+
+  it("keeps a heading-only final section", () => {
+    const chunks = chunkBlocks(
+      [page(1, [heading(1, "Intro"), para("Some text."), heading(2, "Final Section")])],
+      { title: "Guide" },
+    );
+    expect(chunks.some((c) => c.text.includes("## Final Section"))).toBe(true);
+  });
+
+  it("gives contextPrefix in the exact form", () => {
+    const chunks = chunkBlocks(
+      [page(1, [heading(1, "Section 4"), heading(2, "4.2 Fees"), para("Fees apply.")])],
+      { title: "Fee Guide" },
+    );
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]!.headingPath).toBe("Section 4 > 4.2 Fees");
+    expect(chunks[0]!.contextPrefix).toBe("Fee Guide › Section 4 > 4.2 Fees (page 1)");
+  });
+
+  it("uses the title and page alone when there is no heading yet", () => {
+    const chunks = chunkBlocks([page(2, [para("Plain opening.")])], { title: "Guide" });
+    expect(chunks[0]!.headingPath).toBe("");
+    expect(chunks[0]!.contextPrefix).toBe("Guide (page 2)");
+  });
+});
+
+describe("chunkBlocks: pages and kinds", () => {
+  it("gives the page start and end of a text chunk spanning two pages", () => {
+    const chunks = chunkBlocks(
+      [page(1, [para("Page one sentence.")]), page(2, [para("Page two sentence.")])],
+      { title: "Guide" },
+    );
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]!.pageStart).toBe(1);
+    expect(chunks[0]!.pageEnd).toBe(2);
+  });
+
+  it("marks text from a scanned page as ocr", () => {
+    const chunks = chunkBlocks([page(1, [para("Scanned words.")], true)], { title: "Guide" });
+    expect(chunks[0]!.kind).toBe("ocr");
+  });
+});
+
+describe("chunkBlocks: tables", () => {
+  it("splits a 212 row table into parts that repeat the caption and header", () => {
+    const caption = "Table: Fee schedule (page 3)";
+    const chunks = chunkBlocks([page(3, [table(FEE_ROWS, caption, 3)])], { title: "Guide" });
+    expect(chunks.length).toBeGreaterThan(1);
+
+    let expectedFirst = 1;
+    for (const c of chunks) {
+      expect(c.kind).toBe("table");
+      expect(c.tokenCount).toBeLessThanOrEqual(600);
+      const [firstLine = ""] = c.text.split("\n");
+      const match = /^Table: Fee schedule \(page 3\) \(rows (\d+)-(\d+) of 212\)$/.exec(firstLine);
+      expect(match).not.toBeNull();
+      expect(c.text).toContain("| Plan | Monthly fee | Setup fee |");
+      const first = Number(match![1]);
+      const last = Number(match![2]);
+      expect(first).toBe(expectedFirst);
+      expect(last).toBeGreaterThanOrEqual(first);
+      expectedFirst = last + 1;
+    }
+    expect(expectedFirst - 1).toBe(212);
+  });
+
+  it("writes the column description line in table chunks", () => {
+    const chunks = chunkBlocks(
+      [page(1, [table(FEE_ROWS.slice(0, 3), "Table: Fee schedule (page 1)")])],
+      { title: "Guide" },
+    );
+    expect(chunks).toHaveLength(1);
+    expect(chunks[0]!.description).toBe("Table 'Fee schedule' columns: Plan, Monthly fee, Setup fee");
+    expect(chunks[0]!.text.split("\n")).toContain(
+      "Table 'Fee schedule' columns: Plan, Monthly fee, Setup fee",
+    );
+  });
+
+  it("keeps paragraph text out of table chunks", () => {
+    const chunks = chunkBlocks(
+      [
+        page(1, [
+          para("Before paragraph text."),
+          table(FEE_ROWS.slice(0, 3), "Table: Fee schedule (page 1)"),
+          para("After paragraph text."),
+        ]),
+      ],
+      { title: "Guide" },
+    );
+    const tableChunks = chunks.filter((c) => c.kind === "table");
+    expect(tableChunks).toHaveLength(1);
+    expect(tableChunks[0]!.text).not.toContain("paragraph text");
+  });
+
+  it("emits nothing for a table with no rows", () => {
+    expect(chunkBlocks([page(1, [table([], "Table: Empty (page 1)")])], { title: "Guide" })).toEqual(
+      [],
+    );
+  });
+});
+
+describe("chunkBlocks: ordering", () => {
+  it("numbers chunks from 0 in reading order across text, table and text", () => {
+    const chunks: Chunk[] = chunkBlocks(
+      [
+        page(1, [
+          para("First text."),
+          table(FEE_ROWS.slice(0, 3), "Table: Fee schedule (page 1)"),
+          para("Last text."),
+        ]),
+      ],
+      { title: "Guide" },
+    );
+    expect(chunks.map((c) => c.ordinal)).toEqual([0, 1, 2]);
+    expect(chunks.map((c) => c.kind)).toEqual(["text", "table", "text"]);
+    expect(chunks[0]!.text).toContain("First text.");
+    expect(chunks[2]!.text).toContain("Last text.");
+  });
+});
