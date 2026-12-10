@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renumberCitations, verifyAnswer, type VerifySource } from "./verify";
+import { renumberCitations, supportsFact, verifyAnswer, type VerifySource } from "./verify";
 
 const src = (n: number, text: string): VerifySource => ({ n, text });
 
@@ -298,5 +298,25 @@ describe("verifyAnswer: kept citations", () => {
     const sources = [src(1, "Revenue grew 12%."), src(3, "Costs were 5.")];
     const result = verifyAnswer("Costs were 5 [3]. Revenue grew 12% [1].", sources);
     expect(result.kept).toEqual([3, 1]);
+  });
+});
+
+describe("supportsFact", () => {
+  const source = "Pick accuracy improved to 99.2 percent, and returns caused by labelling errors halved.";
+
+  it("accepts a fact whose words and numbers are in the source", () => {
+    expect(supportsFact("Pick accuracy improved to 99.2 percent.", source)).toBe(true);
+  });
+
+  it("rejects a fact with a number the source does not have", () => {
+    expect(supportsFact("Pick accuracy improved to 98.7 percent.", source)).toBe(false);
+  });
+
+  it("rejects a fact whose words are not in the source", () => {
+    expect(supportsFact("Harbor cranes unload ships at dawn.", source)).toBe(false);
+  });
+
+  it("rejects an empty fact", () => {
+    expect(supportsFact("   ", source)).toBe(false);
   });
 });

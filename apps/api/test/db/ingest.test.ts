@@ -1,10 +1,12 @@
 import { env } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseDocument } from "@docchat/rag/parse";
-import { FakeMarkdownConverter, FakeOcrProvider } from "@docchat/providers/fakes";
+import { parseGateThresholds } from "@docchat/rag";
+import { FakeChatModel, FakeMarkdownConverter, FakeOcrProvider, FakeReranker } from "@docchat/providers/fakes";
 import { visibilityDelaysMs } from "../../src/lib/backoff";
 import { LOG_FIELDS } from "../../src/lib/log";
 import { setIngestDepsForTests, type IngestDeps } from "../../src/lib/ingest-deps";
+import { setInsightModelsForTests } from "../../src/services/insights";
 import { activateVersion } from "../../src/db/repos/versions";
 import { versionPrefix } from "../../src/services/storage";
 import {
@@ -48,16 +50,30 @@ function spyOnLog() {
 
 const logs = () => ingestLines(spy.mock.calls);
 
+/** A well-formed insight reply with no facts or questions: the version ends ready. */
+const MINIMAL_INSIGHTS = JSON.stringify({
+  summary: "The guide covers harbors. It lists lighthouses. It gives tide tables.",
+  outline: [],
+  keyFacts: [],
+  questions: [],
+});
+
 beforeEach(() => {
   vectors = new FakeVectorStore();
   embedder = new TestEmbedder();
   spy = spyOnLog();
   setIngestDepsForTests(fakeDeps(embedder, vectors));
+  setInsightModelsForTests(() => ({
+    chat: new FakeChatModel(MINIMAL_INSIGHTS),
+    reranker: new FakeReranker(),
+    thresholds: parseGateThresholds({ T_REFUSE: "0.20", T_ANSWER: "0.45", RERANK_MIN: "0.10" }),
+  }));
 });
 
 afterEach(async () => {
   await closeAll();
   setIngestDepsForTests(null);
+  setInsightModelsForTests(null);
   spy.mockRestore();
 });
 
@@ -151,7 +167,7 @@ describe("IngestVersionWorkflow", { timeout: 60_000 }, () => {
 
     expect(await filesUnder(versionPrefix(ctxOf(user), up.documentId, up.versionId) + "tmp/")).toEqual([]);
     expect(await rows<{ status: string }>("SELECT status FROM insights WHERE version_id = ?", up.versionId)).toEqual([
-      { status: "pending" },
+      { status: "ready" },
     ]);
   });
 

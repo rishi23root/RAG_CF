@@ -4,7 +4,7 @@ import { chunkBlocks, type Chunk, type ChunkPage } from "@docchat/rag";
 import { PdfParseError, parseDocument, unreadablePagesWarning } from "@docchat/rag/parse";
 import { INGEST_LIMITS } from "@docchat/shared";
 import { z } from "zod";
-import { deleteChunksByVersion, createInsight, deleteInsight, getInsight, insertChunks, listChunks } from "../db/repos/chunks";
+import { deleteChunksByVersion, deleteInsight, insertChunks, listChunks } from "../db/repos/chunks";
 import { getDocument, getVersion, updateVersion } from "../db/repos/documents";
 import { activateVersion, listSupersededToPurge } from "../db/repos/versions";
 import type { Ctx, VersionRow } from "../db/types";
@@ -12,6 +12,7 @@ import { visibilityDelaysMs } from "../lib/backoff";
 import { ingestDeps, type IngestDeps } from "../lib/ingest-deps";
 import { log } from "../lib/log";
 import type { ChunkVector } from "../lib/vectors";
+import { generateInsights, insightModels, markInsightsFailed } from "../services/insights";
 import { deletePrefix, getJson, getOriginal, putJson, tmpKey, versionPrefix } from "../services/storage";
 
 export const IngestParamsSchema = z.object({
@@ -416,11 +417,21 @@ export class IngestVersionWorkflow extends WorkflowEntrypoint<CloudflareEnv, Ing
     await step.do("purge-old", STEP, async (): Promise<{ purged: number }> => ({
       purged: await purgeSuperseded(ctx, deps, documentId, versionId),
     }));
-    // Stub until T-13: a pending insight row, created once.
-    await step.do("insights", STEP, async (): Promise<{ created: boolean }> => {
-      if ((await getInsight(ctx, versionId)) !== null) return { created: false };
-      return { created: (await createInsight(ctx, versionId)) !== null };
-    });
+    // Insights never change the version's status. A failed run is recorded on the insight row only.
+    try {
+      await step.do("insights", STEP, async (): Promise<{ outcome: string }> => ({
+        outcome: await generateInsights(
+          ctx,
+          { ...insightModels(this.env), embedder: deps.embedder, vectors: deps.vectors },
+          { documentId, versionId },
+        ),
+      }));
+    } catch {
+      await step.do("insights-failed", STEP, async (): Promise<{ failed: boolean }> => {
+        await markInsightsFailed(ctx, versionId);
+        return { failed: true };
+      });
+    }
 
     const finalCount = chunkCount ?? 0;
     log("ingest.ready", { versionId, chunkCount: finalCount, durationMs: Date.now() - event.timestamp.getTime() });

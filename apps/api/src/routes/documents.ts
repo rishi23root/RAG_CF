@@ -25,13 +25,14 @@ import {
   updateDocument,
   updateVersion,
 } from "../db/repos/documents";
-import { getChunk } from "../db/repos/chunks";
+import { getChunk, getInsight } from "../db/repos/chunks";
 import { createSource, listSources } from "../db/repos/sources";
 import type { Ctx, DocumentRow, SourceRow, VersionRow } from "../db/types";
 import { newId } from "../lib/ids";
 import { AppError } from "../middleware/error";
 import { rateLimitUpload } from "../middleware/rate-limit";
 import { requireCtx, requireSession } from "../middleware/session";
+import { presentInsights } from "../services/insights";
 import { sniffMime } from "../services/sniff";
 import { deleteOriginal, getOriginal, originalKey, putOriginal } from "../services/storage";
 
@@ -338,6 +339,7 @@ const getDocumentHandler: RequestHandler = async (req, res, next) => {
     ]);
     const picked = pickVersions(document, versions);
     if (!picked) throw notFound();
+    const insightRow = await getInsight(ctx, picked.shown.id);
     const body: DocumentDetail = DocumentDetailSchema.parse({
       ...summarize(document, sources, picked),
       versions: versions
@@ -356,6 +358,7 @@ const getDocumentHandler: RequestHandler = async (req, res, next) => {
           activatedAt: v.activated_at,
         })),
       warnings: parseWarnings(picked.shown.warnings_json),
+      insights: insightRow ? presentInsights(insightRow) : null,
     });
     res.setHeader("Cache-Control", "private, no-store");
     res.json(body);

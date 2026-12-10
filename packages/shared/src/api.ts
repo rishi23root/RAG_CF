@@ -141,6 +141,22 @@ export type DocumentSummary = z.infer<typeof DocumentSummarySchema>;
 export const DocumentListResponseSchema = z.object({ items: z.array(DocumentSummarySchema) });
 export type DocumentListResponse = z.infer<typeof DocumentListResponseSchema>;
 
+export const InsightOutlineItemSchema = z.object({ title: z.string(), page: z.number().nullable() });
+export const InsightKeyFactSchema = z.object({
+  text: z.string(),
+  page: z.number().nullable(),
+  chunkId: z.string(),
+});
+/** Document insights for the version a document shows. Lists are empty when the status is not ready. */
+export const InsightsSchema = z.object({
+  status: z.enum(["pending", "ready", "failed"]),
+  summary: z.string().nullable(),
+  outline: z.array(InsightOutlineItemSchema),
+  keyFacts: z.array(InsightKeyFactSchema),
+  questions: z.array(z.string()),
+});
+export type Insights = z.infer<typeof InsightsSchema>;
+
 export const DocumentDetailSchema = DocumentSummarySchema.extend({
   versions: z.array(
     z.object({
@@ -158,6 +174,7 @@ export const DocumentDetailSchema = DocumentSummarySchema.extend({
     }),
   ),
   warnings: z.array(z.string()),
+  insights: InsightsSchema.nullable(),
 });
 export type DocumentDetail = z.infer<typeof DocumentDetailSchema>;
 

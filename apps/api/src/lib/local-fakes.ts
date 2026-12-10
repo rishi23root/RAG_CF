@@ -4,7 +4,8 @@
 
 import { z } from "zod";
 import type { ChatModel, ChatRequest, EmbeddingProvider } from "@docchat/providers";
-import { REWRITE_PROMPT } from "@docchat/rag";
+import { INSIGHT_SYSTEM_PROMPT, REWRITE_PROMPT } from "@docchat/rag";
+import { splitSentences } from "@docchat/shared";
 import type { ChunkVector, ChunkVectorMetadata, VectorStore } from "./vectors";
 
 const DIMENSIONS = 1024;
@@ -190,6 +191,86 @@ export function firstProseSentence(body: string): string | null {
   return null;
 }
 
+const EXCERPT_LABEL = /^\[(\d+)\] \(([^)]*)\)(?: (.+))?$/;
+const SUMMARY_FACTS = 4;
+const FACT_LIMIT = 8;
+const FACT_MIN_WORDS = 5;
+
+interface Excerpt {
+  n: number;
+  heading: string | null;
+  table: boolean;
+  lines: string[];
+}
+
+/** The excerpts of an insight prompt: each `[n] (...) heading` label starts one, and its text follows. */
+function excerptsOf(user: string): Excerpt[] {
+  const excerpts: Excerpt[] = [];
+  let current: Excerpt | null = null;
+  for (const line of user.split("\n")) {
+    const label = EXCERPT_LABEL.exec(line);
+    if (label) {
+      current = {
+        n: Number(label[1]),
+        heading: label[3] ?? null,
+        table: (label[2] ?? "").endsWith(", table"),
+        lines: [],
+      };
+      excerpts.push(current);
+    } else if (current) {
+      current.lines.push(line);
+    }
+  }
+  return excerpts;
+}
+
+/** Prose sentences of an excerpt: no headings, no table rows, no questions. Tables give none. */
+function proseOf(excerpt: Excerpt): string[] {
+  if (excerpt.table) return [];
+  const prose = excerpt.lines.filter((line) => !/^\s*(#|\|)/.test(line)).join("\n");
+  return splitSentences(prose)
+    .map((sentence) => sentence.text)
+    .filter((text) => !text.endsWith("?"));
+}
+
+/**
+ * A valid insight reply built only from the excerpts: the first sentences as the summary, sentences of
+ * five or more words as key facts (round-robin over the excerpts), each heading as an outline entry.
+ */
+function insightReply(user: string): string {
+  const excerpts = excerptsOf(user);
+  const prose = excerpts.map((excerpt) => ({ n: excerpt.n, sentences: proseOf(excerpt) }));
+  const summary = prose.flatMap((p) => p.sentences).slice(0, SUMMARY_FACTS).join(" ");
+
+  const candidates = prose.map((p) => ({
+    n: p.n,
+    sentences: p.sentences.filter((s) => s.split(/\s+/).length >= FACT_MIN_WORDS),
+  }));
+  const keyFacts: Array<{ text: string; source: number }> = [];
+  for (let i = 0; keyFacts.length < FACT_LIMIT; i += 1) {
+    let any = false;
+    for (const candidate of candidates) {
+      const text = candidate.sentences[i];
+      if (text === undefined) continue;
+      any = true;
+      if (keyFacts.length < FACT_LIMIT) keyFacts.push({ text, source: candidate.n });
+    }
+    if (!any) break;
+  }
+
+  const outline: Array<{ title: string; source: number }> = [];
+  for (const excerpt of excerpts) {
+    if (excerpt.heading && !outline.some((item) => item.title === excerpt.heading)) {
+      outline.push({ title: excerpt.heading, source: excerpt.n });
+    }
+  }
+
+  const questions = keyFacts.map(
+    (fact) => `What does the document say about ${fact.text.split(/\s+/).slice(0, 6).join(" ").replace(/[.!?,;:]+$/, "")}?`,
+  );
+  return JSON.stringify({ summary, outline, keyFacts, questions });
+}
+
 /**
  * Local-only chat model. It answers with the first prose sentence of source [1], cited [1]. The rewrite prompt
  * gets the question back as the query. With no prose in source [1] it says NOT_FOUND. Deterministic, no network.
@@ -209,6 +290,7 @@ export class LocalSourceChatModel implements ChatModel {
   private reply(request: ChatRequest): string {
     const system = request.messages.find((m) => m.role === "system")?.content ?? "";
     const user = request.messages.find((m) => m.role === "user")?.content ?? "";
+    if (system === INSIGHT_SYSTEM_PROMPT) return insightReply(user);
     if (system === REWRITE_PROMPT) {
       const at = user.lastIndexOf(REWRITE_MARKER);
       return (at >= 0 ? user.slice(at + REWRITE_MARKER.length) : user).trim();

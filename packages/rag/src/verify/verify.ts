@@ -180,6 +180,20 @@ export function verifyAnswer(answer: string, sources: VerifySource[]): VerifyRes
   return { sentences, failed, numberMismatch, verdict, kept };
 }
 
+/**
+ * True when `fact` is one or more sentences that the single source supports: every sentence has its
+ * numbers and quotes in the source and enough of its content words there. Used to vet document insights.
+ */
+export function supportsFact(fact: string, sourceText: string): boolean {
+  const sentences = splitSentences(fact);
+  if (sentences.length === 0) return false;
+  const source: VerifySource = { n: 1, text: sourceText };
+  return sentences.every((sentence) => {
+    const plain = withoutMarkers(sentence.text);
+    return groundingProblems(plain, [source]).length === 0 && !lexicallyUnsupported(plain, [source]);
+  });
+}
+
 // A run of adjacent markers such as [2][2] or [1, 4]; `[ \t]*` spacing is kept inside the run.
 const RUN_WITH_SPACE = new RegExp(`([ \\t]*)(${MARKER_SOURCE}(?:[ \\t]*${MARKER_SOURCE})*)([ \\t]*)`, "g");
 

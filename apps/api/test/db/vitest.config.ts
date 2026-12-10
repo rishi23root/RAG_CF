@@ -1,9 +1,12 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { defineConfig } from "vitest/config";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-plugin";
 
 const here = import.meta.dirname;
 const repoRoot = path.resolve(here, "../../../..");
+// The real fixture report, base64, for the insights test. Read here: the Worker runtime has no file system.
+const reportPdf = readFileSync(path.join(repoRoot, "fixtures/pdfs/text-report.pdf")).toString("base64");
 
 export default defineConfig(async () => ({
   plugins: [
@@ -16,6 +19,7 @@ export default defineConfig(async () => ({
           BETTER_AUTH_SECRET: "test-only-secret-0123456789abcdef0123456789abcdef",
           TURNSTILE_SECRET_KEY: "1x0000000000000000000000000000000AA",
           TEST_MIGRATIONS: await readD1Migrations(path.join(repoRoot, "apps/api/migrations")),
+          TEST_REPORT_PDF: reportPdf,
         },
       },
     }),
