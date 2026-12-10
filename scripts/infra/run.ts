@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { CREDENTIAL_VARS } from "./credentials";
 
 export type Runner = (
   command: string,
@@ -21,9 +22,12 @@ export const run: Runner = (command, args, { input, inherit = false } = {}) =>
     child.on("error", reject);
     child.on("close", (code) => {
       if (code === 0) return resolve(stdout);
-      // The child may echo its stdin, which can be a secret.
+      // The child may echo its stdin, which can be a secret, or a credential value
+      // (wrangler errors quote the API path, which holds the account id).
       let captured = stderr + stdout;
-      if (input) captured = captured.replaceAll(input, "[redacted]");
+      for (const value of [input, ...CREDENTIAL_VARS.map((name) => process.env[name])]) {
+        if (value) captured = captured.replaceAll(value, "[redacted]");
+      }
       reject(
         new Error(`Command failed (exit ${code}): ${[command, ...args].join(" ")}\n${captured}`),
       );

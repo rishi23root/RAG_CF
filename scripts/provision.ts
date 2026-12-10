@@ -33,18 +33,25 @@ export async function provision(deps: Deps): Promise<number> {
     log(`Missing environment variable(s): ${missing.join(", ")}`);
     return 1;
   }
+  const rows: Row[] = [];
+  let code = 0;
   try {
-    const rows: Row[] = await provisionVectorize(deps);
+    rows.push(...(await provisionVectorize(deps)));
     const turnstile = await provisionTurnstile({ ...deps, configText: deps.readConfig() });
     if (turnstile) rows.push(turnstile);
-    const width = Math.max(...rows.map((row) => row.resource.length));
-    log(`${"resource".padEnd(width)}  status`);
-    for (const row of rows) log(`${row.resource.padEnd(width)}  ${row.status}`);
-    return 0;
   } catch (error) {
     log(error instanceof Error ? error.message : String(error));
-    return 1;
+    code = 1;
   }
+  // Printed after a failure too, so what an earlier step created is not lost.
+  if (rows.length > 0) printTable(rows, log);
+  return code;
+}
+
+function printTable(rows: Row[], log: Deps["log"]): void {
+  const width = Math.max(...rows.map((row) => row.resource.length));
+  log(`${"resource".padEnd(width)}  status`);
+  for (const row of rows) log(`${row.resource.padEnd(width)}  ${row.status}`);
 }
 
 if (isEntryPoint(import.meta.url)) {

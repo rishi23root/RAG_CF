@@ -333,6 +333,13 @@ describe("provision: turnstile", () => {
     expect(result.writes).toEqual([]);
   });
 
+  it("still lists the vectorize resources when the widget step fails", async () => {
+    const result = await runProvision({ cloudflare: seeded({ failSecretPut: true }) });
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("secret put failed");
+    expect(Object.values(result.rows)).toEqual(Array(8).fill("exists"));
+  });
+
   it("reports API errors by status, code and message only", async () => {
     const failure = Response.json(
       { success: false, errors: [{ code: 10000, message: "Authentication error" }], echo: SECRET },
@@ -367,6 +374,21 @@ describe("runner", () => {
     );
     expect(error).toContain("exit 3");
     expect(error).not.toContain(SECRET);
+  });
+
+  it("keeps credential values out of the error of a failed command", async () => {
+    const script =
+      "process.stderr.write('GET /accounts/sentinel-account-id: denied'); process.exit(1)";
+    process.env.CLOUDFLARE_ACCOUNT_ID = "sentinel-account-id";
+    try {
+      const error = await realRun("node", ["-e", script]).then(
+        () => "no error",
+        (reason: Error) => reason.message.split("\n").slice(1).join("\n"),
+      );
+      expect(error).toBe("GET /accounts/[redacted]: denied");
+    } finally {
+      delete process.env.CLOUDFLARE_ACCOUNT_ID;
+    }
   });
 
   it("returns stdout", async () => {
