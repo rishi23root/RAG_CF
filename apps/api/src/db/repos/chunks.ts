@@ -207,13 +207,13 @@ export async function listAdjacentChunks(
   if (anchors.length === 0) return [];
   const { results } = await db()
     .prepare(
-      `SELECT ${CHUNK_COLUMNS}
-       FROM chunks c
-       JOIN documents d ON d.id = c.document_id AND d.workspace_id = ?1 AND d.state = 'active' AND d.active_version_id = c.version_id
-       WHERE c.workspace_id = ?1 AND EXISTS (
-         SELECT 1 FROM json_each(?2) a
-         WHERE json_extract(a.value, '$.v') = c.version_id
-           AND c.ordinal IN (json_extract(a.value, '$.o') - 1, json_extract(a.value, '$.o') + 1))`,
+      `SELECT DISTINCT ${CHUNK_COLUMNS}
+       FROM json_each(?2) a
+       -- the unary + keeps the workspace predicate but stops the planner using ix_chunks_ws for it
+       JOIN chunks c ON c.version_id = json_extract(a.value, '$.v')
+         AND c.ordinal IN (json_extract(a.value, '$.o') - 1, json_extract(a.value, '$.o') + 1)
+         AND +c.workspace_id = ?1
+       JOIN documents d ON d.id = c.document_id AND d.workspace_id = ?1 AND d.state = 'active' AND d.active_version_id = c.version_id`,
     )
     .bind(ctx.workspaceId, JSON.stringify(anchors.map((a) => ({ v: a.versionId, o: a.ordinal }))))
     .all<ChunkRow>();
