@@ -7,7 +7,7 @@ import {
   type AiBinding,
 } from "@docchat/providers";
 
-/** Local-dev-only smoke test of the Workers AI providers (T-05). Not registered outside local dev. */
+/** Local-dev-only smoke test of the Workers AI providers (T-05). Registered in every env; answers 404 unless the app URL and request host are local. */
 export const devSmokeRouter = Router();
 
 devSmokeRouter.get("/smoke", async (req, res) => {

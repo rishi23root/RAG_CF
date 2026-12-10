@@ -130,7 +130,6 @@ class WorkersAiChat implements ChatModel {
         buffer += decoder.decode(value, { stream: !done });
         const lines = buffer.split("\n");
         buffer = done ? "" : (lines.pop() ?? "");
-        if (done) lines.push(buffer);
         for (const line of lines) {
           const delta = sseDelta(line);
           if (delta === null) {
