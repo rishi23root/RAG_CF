@@ -22,7 +22,8 @@ database migrations and builds.
 - `pnpm dev:ui` serves the UI with hot reload at `http://localhost:3000`, sending `/api` to a running
   `pnpm dev` on port 8787. Use it for layout work: the API refuses sign-in, upload and other changes
   sent from port 3000.
-- `pnpm test:e2e:local` runs the browser test of the whole local path.
+- `pnpm test:e2e:local` runs the browser test of the whole local path on port 8801 (`E2E_PORT` and
+  `E2E_STATE` change the port and the data folder).
 
 ## Cloudflare credentials
 

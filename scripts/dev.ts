@@ -1,5 +1,5 @@
 // `pnpm dev`: runs the whole app from a fresh clone. Creates .dev.vars, applies local migrations,
-// builds, then runs `wrangler dev`. With CLOUDFLARE_API_TOKEN it provisions first and runs env.dev.
+// builds, then runs `wrangler dev --env dev`. With CLOUDFLARE_API_TOKEN it provisions first.
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,6 +10,7 @@ import type { Env } from "./infra/credentials";
 import { isEntryPoint, run as realRun, wrangler, type Runner } from "./infra/run";
 
 const DEV_INDEX = "docchat-chunks-dev";
+const DEV_ENV = ["--env", "dev"];
 // Cloudflare's public Turnstile test keys: they always pass on localhost.
 const TURNSTILE_SITE_KEY = "1x00000000000000000000AA";
 const TURNSTILE_SECRET_KEY = "1x0000000000000000000000000000000AA";
@@ -35,7 +36,9 @@ export async function dev(args: string[], { env, run, dir, log }: Deps): Promise
   });
   const port = values.port ?? "8787";
   const persistTo = values["persist-to"] ?? ".wrangler/state";
-  if (!/^\d+$/.test(port)) throw new Error(`--port must be a number, got "${port}"`);
+  if (!/^\d+$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+    throw new Error(`--port must be a number from 1 to 65535, got "${port}"`);
+  }
 
   ensureDevVars(dir, log);
 
@@ -46,7 +49,6 @@ export async function dev(args: string[], { env, run, dir, log }: Deps): Promise
   if (parsed.error) throw new Error("wrangler.jsonc could not be parsed");
   const devEnv = configSchema.parse(parsed.config).env?.dev;
   const remote = Boolean(env.CLOUDFLARE_API_TOKEN);
-  const envArgs = devEnv ? ["--env", "dev"] : [];
   if (remote && !devEnv?.vectorize?.some((index) => index.index_name === DEV_INDEX)) {
     throw new Error(
       `wrangler.jsonc has no env.dev with the ${DEV_INDEX} index, so a remote run would write ` +
@@ -71,7 +73,7 @@ export async function dev(args: string[], { env, run, dir, log }: Deps): Promise
     "--local",
     "--persist-to",
     persistTo,
-    ...envArgs,
+    ...DEV_ENV,
   ]);
   log("Local migrations applied.");
   await run("pnpm", ["run", "build"], { inherit: true });
@@ -79,7 +81,7 @@ export async function dev(args: string[], { env, run, dir, log }: Deps): Promise
     run,
     [
       "dev",
-      ...envArgs,
+      ...DEV_ENV,
       "--port",
       port,
       "--persist-to",

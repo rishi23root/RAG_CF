@@ -78,7 +78,7 @@ const deps = (env: Record<string, string | undefined>, run: Runner) => ({
 
 describe("dev", () => {
   it("without a token: no provision, migrations then build then a local dev run with fakes", async () => {
-    setup(CONFIG_NO_DEV);
+    setup(CONFIG_DEV);
     const { calls, run } = fakeRunner();
 
     await dev([], deps({}, run));
@@ -92,7 +92,8 @@ describe("dev", () => {
     expect(serve).toBeGreaterThan(build);
     expect(line(callAt(calls, serve))).toContain("--local");
     expect(line(callAt(calls, serve))).toContain("DOCCHAT_LOCAL_FAKES:1");
-    expect(line(callAt(calls, serve))).not.toContain("--env");
+    expect(line(callAt(calls, serve))).toContain("--env dev");
+    expect(line(callAt(calls, migrate))).toContain("--env dev");
     expect(callAt(calls, serve).inherit).toBe(true);
     expect(callAt(calls, migrate).inherit).toBe(false);
     expect(logs.join("\n")).toContain("running locally");
@@ -125,7 +126,7 @@ describe("dev", () => {
   });
 
   it("creates .dev.vars from the example with a 64-hex BETTER_AUTH_SECRET and never logs it", async () => {
-    setup(CONFIG_NO_DEV);
+    setup(CONFIG_DEV);
     const { run } = fakeRunner();
 
     await dev([], deps({}, run));
@@ -141,7 +142,7 @@ describe("dev", () => {
   });
 
   it("leaves an existing .dev.vars byte-identical", async () => {
-    setup(CONFIG_NO_DEV);
+    setup(CONFIG_DEV);
     const existing = "BETTER_AUTH_SECRET=keep-me\nOTHER=1\n";
     writeFileSync(join(dir, ".dev.vars"), existing);
     const { run } = fakeRunner();
@@ -152,7 +153,7 @@ describe("dev", () => {
   });
 
   it("passes --port and --persist-to to migrations and dev, and APP_URL follows the port", async () => {
-    setup(CONFIG_NO_DEV);
+    setup(CONFIG_DEV);
     const { calls, run } = fakeRunner();
 
     await dev(["--", "--port", "8801", "--persist-to", ".wrangler/state-x"], deps({}, run));
@@ -166,7 +167,7 @@ describe("dev", () => {
   });
 
   it("uses port 8787 and .wrangler/state by default", async () => {
-    setup(CONFIG_NO_DEV);
+    setup(CONFIG_DEV);
     const { calls, run } = fakeRunner();
 
     await dev([], deps({}, run));
@@ -177,11 +178,11 @@ describe("dev", () => {
     expect(line(serve)).toContain("--var APP_URL:http://localhost:8787");
   });
 
-  it("rejects a port that is not digits and runs nothing", async () => {
-    setup(CONFIG_NO_DEV);
+  it.each(["80a", "0", "65536"])("rejects --port %s and runs nothing", async (port) => {
+    setup(CONFIG_DEV);
     const { calls, run } = fakeRunner();
 
-    await expect(dev(["--port", "80a"], deps({}, run))).rejects.toThrow(/port/);
+    await expect(dev(["--port", port], deps({}, run))).rejects.toThrow(/port/);
     expect(calls).toEqual([]);
   });
 });
@@ -198,6 +199,11 @@ describe("committed wrangler.jsonc env.dev", () => {
     "secrets",
   ];
 
+  // `pnpm provision` and a deploy write real values into the top level only; env.dev stays local.
+  const WRITTEN_BACK = ["APP_URL", "TURNSTILE_SITE_KEY", "database_id", "preview_database_id"];
+  const comparable = (value: unknown) =>
+    JSON.stringify(value, (key, v: unknown) => (WRITTEN_BACK.includes(key) ? undefined : v));
+
   it("repeats every inheritable binding and var, and uses the dev Vectorize index", () => {
     const text = readFileSync(fileURLToPath(new URL("../wrangler.jsonc", import.meta.url)), "utf8");
     const parsed = ts.parseConfigFileTextToJson("wrangler.jsonc", text);
@@ -206,7 +212,11 @@ describe("committed wrangler.jsonc env.dev", () => {
     const dev = (top.env as { dev?: Record<string, unknown> } | undefined)?.dev;
     if (!dev) throw new Error("wrangler.jsonc has no env.dev");
 
-    for (const key of INHERITED) expect(dev[key], key).toEqual(top[key]);
+    for (const key of INHERITED) expect(comparable(dev[key]), key).toBe(comparable(top[key]));
+    expect(dev.vars).toMatchObject({
+      APP_URL: "http://localhost:8787",
+      TURNSTILE_SITE_KEY: "1x00000000000000000000AA",
+    });
     expect(dev.vectorize).toEqual([
       { binding: "VECTORS", index_name: "docchat-chunks-dev", remote: true },
     ]);
