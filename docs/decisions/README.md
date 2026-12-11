@@ -4,14 +4,14 @@ Each file records one decision: its context, the options turned down, and the co
 
 Two numbers are used by two files each: **011** (`ADR-011-auth-sessions-and-turnstile.md` and `ADR-011-pdf-layout-parser.md`) and **021** (`ADR-021-document-insights.md` and `ADR-021-local-dev.md`). Numbers 017 and 027 have no file. Nothing has been renumbered.
 
-ADR-001 to ADR-008 were written after the fact, from SRS 9.1 and the code. Some of them rely on records still marked Proposed (ADR-004 on ADR-018, ADR-006 on ADR-023); the statuses below are the statuses of the files themselves.
+ADR-001 to ADR-008 were written after the fact, from SRS 9.1 and the code. Some of them rely on records still marked Proposed: ADR-004 on ADR-018, ADR-020 and ADR-025; ADR-006 on ADR-023; ADR-008 on ADR-018 and ADR-020. The statuses below are the statuses of the files themselves.
 
 | File | Decision | Status |
 |---|---|---|
 | [ADR-001-express-on-workers.md](ADR-001-express-on-workers.md) | Express 5 runs inside the Worker, not in a Container | Accepted |
 | [ADR-002-vectorize-namespace-and-d1-gate.md](ADR-002-vectorize-namespace-and-d1-gate.md) | Vectorize proposes candidates; D1 decides ownership, live version and deletion | Accepted |
 | [ADR-003-own-pdf-layout-parser.md](ADR-003-own-pdf-layout-parser.md) | Own PDF parser; not `toMarkdown` for PDFs; not an external API | Accepted |
-| [ADR-004-refuse-first-evidence-gate.md](ADR-004-refuse-first-evidence-gate.md) | Refuse first: an evidence gate before any model call | Accepted |
+| [ADR-004-refuse-first-evidence-gate.md](ADR-004-refuse-first-evidence-gate.md) | Refuse first: an evidence gate before the answer model is called | Accepted |
 | [ADR-005-no-answer-cache.md](ADR-005-no-answer-cache.md) | No cache of answers or other derived content | Accepted |
 | [ADR-006-purge-superseded-versions.md](ADR-006-purge-superseded-versions.md) | Purge superseded versions after activation | Accepted |
 | [ADR-007-better-auth-without-email-verification.md](ADR-007-better-auth-without-email-verification.md) | Better Auth with email and password, without email verification | Accepted |

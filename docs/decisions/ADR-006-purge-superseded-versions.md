@@ -17,11 +17,13 @@ A version becomes the live version in one D1 batch (`activateVersion`, which mov
 4. deletes every R2 object under the version's prefix (the original and any `tmp/` objects);
 5. clears the version's `r2_key`.
 
-The version row itself stays, with status `superseded`. It holds no file and no chunks. Before this, `cleanup-tmp` removes the new version's own `tmp/` objects, so the chunk text is gone even if `purge-old` fails.
+The version row itself stays, with status `superseded`. It holds no file and no chunks once its purge has succeeded. Before this, `cleanup-tmp` removes the new version's own `tmp/` objects, so that copy of the chunk text is gone even if `purge-old` fails. The superseded version's own chunk rows stay until its purge succeeds.
 
 The purge does not change earlier chat answers. Their `citations_json`, including the snippet of up to 300 characters kept with each citation, stays in the `messages` table. Only deleting the whole document redacts answers (ADR-019). The `purged` version status exists in the schema but nothing sets it.
 
 If activation loses a race (`activated` is false), the new version is discarded with `discardVersion`. Its vectors, chunks and prefix are removed and it ends `superseded`.
+
+A version that fails ingestion is different. Its status becomes `failed`, not `superseded`, and the `fail` step removes its vectors, chunks and `tmp/` objects. Its original file stays in R2, because `listSupersededToPurge` looks only at superseded versions that still have an `r2_key`. That original is removed only when the whole document is deleted (ADR-019). The previous version stays active.
 
 Retrieval never reads a superseded version: the D1 gate drops candidates whose version is not `documents.active_version_id` (ADR-002).
 
@@ -34,7 +36,8 @@ Retrieval never reads a superseded version: the D1 gate drops candidates whose v
 
 - Only the active version can be answered from. If a new version fails ingestion, the previous version stays active and keeps answering. An old file cannot be restored from the app.
 - A re-index costs a copy of the file until the old version is purged (ADR-023).
-- `purge-old` runs after activation, so the new version serves even if it fails. Its step retries 3 times. If the retries run out, the ingest instance fails, and the superseded data stays. The cron sweeper (ADR-019) restarts stuck document deletions only, so nothing in the code retries this purge. This is a known gap, recorded here and in the README risk list.
+- `purge-old` runs after activation, so the new version serves even if it fails. Its step retries 3 times. If the retries run out, the ingest instance fails and the superseded data stays: that version's chunk rows, and its file (`r2_key` is cleared only after a successful purge of that version).
+- The purge is retried by the next activation of the same document. That activation runs `purge-old` again, which picks up every superseded version that still has an `r2_key`. There is no scheduled retry: the cron sweeper (ADR-019) restarts stuck document deletions only, not purges. Until the next activation, the superseded data stays.
 - Chat answers keep the citation snippets of superseded versions (see above). Deleting the document is the only path that redacts them.
 
 Related: ADR-002 (the gate), ADR-019 (verified delete), ADR-023 (re-index and per-version type), ADR-005 (no answer cache).

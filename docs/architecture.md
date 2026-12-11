@@ -41,6 +41,8 @@ flowchart LR
   wfDelete --> vec
   wfSync --> d1
   wfSync --> r2
+  wfSync -->|"starts"| wfDelete
+  wfSync -->|"starts"| wfIngest
   express --> vec
   express --> ai
   express --> turnstile
@@ -48,7 +50,7 @@ flowchart LR
   cron -->|"every 15 minutes"| d1
 ```
 
-The diagram shows the main paths. Workflows are started from the Express routes and from the cron handler. The Next.js app has no route handlers in this checkout, so it does not start Workflows.
+The diagram shows the main paths. Workflows are started from the Express routes, from the cron handler, and by `SyncSourceWorkflow`, which starts the delete Workflow (purge mode) and the ingest Workflow (import mode) in `apps/api/src/workflows/sync.ts`. The Next.js app has no route handlers in this checkout, so it does not start Workflows.
 
 Bindings (names from `wrangler.jsonc`):
 
@@ -72,7 +74,7 @@ Bindings (names from `wrangler.jsonc`):
 
 The file also exports the three Workflow classes (`IngestVersionWorkflow`, `DeleteDocumentWorkflow`, `SyncSourceWorkflow`) and the `scheduled` handler.
 
-Express checks the `Origin` header on every POST, PUT, PATCH and DELETE under `/api`. A request whose origin host differs from the `Host` header and from `APP_URL` is refused (`apps/api/src/middleware/origin.ts`).
+Express checks the `Origin` header on every POST, PUT, PATCH and DELETE under `/api`. A request with an `Origin` header is refused when the origin host differs from the `Host` header and from `APP_URL`. A request with no `Origin` header is refused only when `sec-fetch-site` is `cross-site` (`apps/api/src/middleware/origin.ts`).
 
 ## 3. Ingestion sequence
 
@@ -120,7 +122,7 @@ Notes on the steps:
 - The `parse` steps read 25 pages per step (`INGEST_LIMITS.pagesPerStep`). Each step's result goes to R2 under the version's `tmp/` prefix, not into the step output.
 - The visibility check is not optional: the version is not activated until the sampled vectors can be read back. The waits are 5, 10, 20, 40, 80, 120, 120, 120 and 85 seconds, about 10 minutes in total. If they run out, the instance fails with `INDEX_TIMEOUT`.
 - `activate` is one D1 batch. If it does not activate the version (another version won), `discard` removes the new version's vectors, chunks and prefix.
-- A failure before activation marks the version `failed`, removes its vectors, chunks and `tmp/` objects. A failure after activation leaves the version live.
+- A failure before activation marks the version `failed` and removes its vectors, chunks and `tmp/` objects. Its original file stays in R2 until the whole document is deleted, because the purge only handles `superseded` versions. The previous version stays active. A failure after activation leaves the new version live.
 - The `purge-old` step runs after activation (section 6).
 
 ## 4. Query sequence
@@ -135,7 +137,8 @@ sequenceDiagram
   participant AI as Workers AI
   participant VZ as Vectorize
   U->>API: question with conversation id
-  API->>D1: save user message, status retrieving
+  API->>D1: save user message
+  Note over API: stream event status retrieving, not saved
   opt the conversation has earlier messages
     API->>AI: rewrite follow-up on LLM_FALLBACK_MODEL (5 s limit)
   end
@@ -155,20 +158,20 @@ sequenceDiagram
     API->>API: verify numbers, quotes and citations, regenerate once if needed
     API->>D1: save answer with citations and status
   end
-  API-->>U: server-sent events status, token, citations, verdict, done
+  API-->>U: server-sent events status, token, citations, verdict, done, or error
 ```
 
 Points that matter:
 
-- A refusal calls no generation model. The gate runs first (ADR-004).
+- A refusal does not call the answer model. The question is embedded and reranked before the gate runs, and a follow-up question may first be rewritten on `LLM_FALLBACK_MODEL` (ADR-004).
 - The verifier is lexical and regular-expression based. It is not an LLM check (ADR-020).
 - If the verifier fails the answer twice, the reply is the refusal "I found related passages but couldn't verify an answer."
-- A low-confidence answer (`low`) is shown with a banner.
+- A low-confidence answer (`low`) is shown with a banner. The flag is sent only in the `verdict` event. The saved message has no field for it, so the banner is gone after a reload.
 - If the browser disconnects, the pipeline keeps running and the answer is still saved (ADR-020).
 
 ## 5. Deletion flow
 
-Deleting a document starts `DeleteDocumentWorkflow` (`apps/api/src/workflows/delete.ts`). The route writes the `deletion_receipts` row and marks the document `deleting` in one D1 batch (ADR-019). The receipt id is the Workflow instance id, so a repeated request finds the same receipt.
+Deleting a document starts `DeleteDocumentWorkflow` (`apps/api/src/workflows/delete.ts`). The receipt row and the `deleting` mark are written in one D1 batch by `beginDocumentDeletion` (`apps/api/src/db/repos/documents.ts`). The delete routes and the source purge call it, and the cron sweeper creates a receipt when it restarts a stuck deletion (`apps/api/src/scheduled.ts`) (ADR-019). The receipt id is the Workflow instance id, so a repeated request finds the same receipt.
 
 ```mermaid
 flowchart TD
@@ -192,7 +195,7 @@ flowchart TD
 
 Details from the code:
 
-- Redaction sets the message content to "[This answer cited a document that has been deleted.]", sets the status to `redacted` and clears `citations_json`. It runs in batches of 50 (`apps/api/src/routes/conversations.ts`).
+- Redaction sets the message content to "[This answer cited a document that has been deleted.]", sets the status to `redacted` and clears `citations_json`. It runs in batches of 50 in `apps/api/src/db/repos/conversations.ts`. A conversation whose title was generated from its first question goes back to "Untitled"; a title the user set stays.
 - Vector ids are rebuilt from the chunk counts (`{versionId}-{ordinal}`), not stored (ADR-019).
 - Verification checks vectors in groups of 20 with `getByIds`, and deletes again any it finds.
 - Only the `finish` step writes `verified`.
@@ -206,10 +209,10 @@ See section 15 for what remains outside the app after a delete.
 - Every upload or replacement creates a new `document_versions` row with a new `version_no` for the document. The unique index on `(document_id, version_no)` stops two uploads from taking the same number.
 - `documents.active_version_id` names the live version. Retrieval reads only that version (ADR-002).
 - A version becomes live in one D1 batch (`activateVersion`). Ingestion only does this after the visibility check passes.
-- After activation, `purge-old` removes each older version's vectors, chunk rows, insight row, R2 prefix and `r2_key`. The version row stays with status `superseded` (ADR-006).
+- After activation, `purge-old` removes each older version's vectors, chunk rows, insight row, R2 prefix and `r2_key`. The version row stays with status `superseded` (ADR-006). If the purge fails partway, the superseded data stays until the next activation of the same document runs `purge-old` again. No scheduled job retries it.
 - Earlier chat answers keep their citation snippets (up to 300 characters). Only deleting the document redacts them.
 - Re-index copies the active original to the new version's key and runs ingestion again (ADR-023). It returns 409 while the newest version has not finished ingesting.
-- Version history is not kept, and a version-history panel is not built.
+- Version history is not kept in the sense of content: a superseded version's row stays with its metadata (filename, hash, size, page count and status), but its file, chunk rows, vectors and insight row are removed. A version-history panel is not built.
 
 ## 7. Isolation layers
 
@@ -291,7 +294,7 @@ All routes are under `/api` (mounted in `apps/api/src/app.ts`). "Session" means 
 | `PATCH /api/sources/:id` | yes | Rename or set `autoSync` | |
 | `DELETE /api/sources/:id` | yes | Start a source purge | |
 | `GET /api/receipts/:id` | yes | Deletion receipt | |
-| `GET /api/dev/smoke` | no | Returns 404 unless the host is local | |
+| `GET /api/dev/smoke` | no | Returns 404 unless both `APP_URL` and the request host are local | |
 
 The UI does not call `DELETE /api/documents/:id` or `POST /api/documents/bulk-delete` yet (section 14).
 
@@ -320,19 +323,24 @@ Only POST requests on these routes are limited. Other routes, including delete a
 Logging (`apps/api/src/lib/log.ts`):
 
 - `log()` accepts only the fields in its allow-list: ids (the workspace id is replaced by an 8-character hash), counts, durations, statuses, error codes and model names.
-- String values are cut at 200 characters. An unknown field throws.
-- The API code has one `console.log`, inside `log.ts`. The other `console` calls are in `scripts/`. No request body is logged (CLAUDE.md, rule 4). The main test is `apps/api/test/db/privacy-logs.test.ts`. It runs an upload, the ingestion, a URL import, a chat question and a delete, then checks that the captured log text contains none of six sentinel strings (in the file text, filename, URL, page text, question and answer). It also checks that each request logs one `http.request` line with the route pattern, an 8-character workspace hash (never the raw id) and a request id. A smaller check at the end of `apps/api/test/db/suite-isolation.test.ts` confirms two sentinel tokens are absent from the logs and that the gate and ingest events are present.
+- A string longer than 200 characters is rejected: `log()` throws, as it does for an unknown field.
+- In the app code, only `log.ts` calls `console.log`. `eval/run.ts` and the files in `scripts/` also call `console`. No request body is logged (CLAUDE.md, rule 4). The main test is `apps/api/test/db/privacy-logs.test.ts`. It runs an upload, the ingestion, a URL import, a chat question and a delete, then checks that the captured log text contains none of six sentinel strings (in the file text, filename, URL, page text, question and answer). It checks the `http.request` line written for the upload: route pattern, method, status 202, an 8-character workspace hash and a request id. It also checks that no captured line holds the raw workspace id. A smaller check at the end of `apps/api/test/db/suite-isolation.test.ts` confirms two sentinel tokens are absent from the logs and that the gate and ingest events are present.
 
 Security headers (`apps/api/src/lib/security-headers.ts`) on every response from the Worker:
 
-- `Content-Security-Policy`: `default-src 'self'`, with script sources for Turnstile (`challenges.cloudflare.com`) and `frame-ancestors 'none'`, `object-src 'none'`, `form-action 'self'`, `base-uri 'self'`, `upgrade-insecure-requests`.
+- `Content-Security-Policy` (copied from `security-headers.ts`):
+  - `default-src 'self'`
+  - `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://challenges.cloudflare.com`. `'unsafe-inline'` is kept because the Next.js App Router emits inline bootstrap scripts (ADR-026).
+  - `style-src 'self' 'unsafe-inline'`, `img-src 'self' data: blob:`, `font-src 'self' data:`, `connect-src 'self'`
+  - `frame-src https://challenges.cloudflare.com`, `worker-src 'self' blob:`
+  - `object-src 'none'`, `base-uri 'self'`, `form-action 'self'`, `frame-ancestors 'none'`, `upgrade-insecure-requests`
 - `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: same-origin`, `Cross-Origin-Opener-Policy: same-origin`.
 - `Strict-Transport-Security: max-age=86400`.
 - `Permissions-Policy` turns off camera, microphone, geolocation and payment.
 
 Cookies: Better Auth uses secure cookies. The Turnstile pass cookie is `HttpOnly`, `Secure`, `SameSite=Strict`, with a 5-minute lifetime.
 
-Files: the file type is checked from the leading bytes at upload (`sniffMime` in `apps/api/src/services/sniff.ts`, which handles PDF and zip-based formats); download responses for non-PDF files set `default-src 'none'; sandbox`.
+Files: the file type is checked from the leading bytes at upload (`sniffMime` in `apps/api/src/services/sniff.ts`, which recognises PDF, zip-based DOCX and XLSX, OLE2 `.xls` workbooks, HTML, and the text types (plain text, Markdown, CSV)); download responses for non-PDF files set `default-src 'none'; sandbox`.
 
 ## 14. Not built (architecture view)
 
@@ -351,5 +359,6 @@ Deleting a document removes its objects, vectors, chunk rows, FTS rows and insig
 - **D1 Time Travel.** Cloudflare keeps point-in-time history of a D1 database for 30 days on the Workers Paid plan. Rows deleted from `docchat` can be restored from that history by the account owner during those 30 days. The app cannot remove that history.
 - **Cloudflare's own backups and logs.** Platform backups and logs are kept by Cloudflare under its own policies. The app cannot control them.
 - **Earlier superseded versions.** A superseded version's citation snippets (up to 300 characters) stay in chat answers until the document is deleted (section 6).
+- **Original files of failed replacements.** A failed version's original file stays in R2 until the document is deleted (section 6).
 
 The README says the same in plain words.

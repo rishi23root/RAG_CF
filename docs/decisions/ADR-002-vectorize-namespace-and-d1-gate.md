@@ -5,7 +5,7 @@
 
 ## Context
 
-Vectorize stores the chunk vectors. It is asynchronous: an upsert or delete is not visible at once (SRS 6.4, risk R2), and it is a second copy of each document's data. The rules in CLAUDE.md say a user's documents must never reach another user, and a superseded version or a deleted document must never answer a question (C2, C3, C6).
+Vectorize stores the chunk vectors. It is asynchronous: an upsert or delete is not visible at once (SRS 6.4, risk R2), and it is a second copy of each document's data. SRS 1.2 names the concerns this decision serves: C2 (a user's documents never reach another user), C3 (a superseded version never answers) and C6 (a deleted document is gone). CLAUDE.md states the rules that follow from them.
 
 If the vector store decided ownership and the live version, a stale or misfiled vector could leak an answer. So the decision is where the authority lives.
 

@@ -41,7 +41,7 @@ The app is at `http://localhost:8787` (use your `--port` value if you changed it
 - **With `CLOUDFLARE_API_TOKEN`** (and `CLOUDFLARE_ACCOUNT_ID`) it first runs `pnpm provision`, then uses real Workers AI and the `docchat-chunks-dev` index (`env.dev` in `wrangler.jsonc`). `wrangler login` alone does not select this mode.
 - `pnpm dev --port <port> --persist-to <folder>` changes the port and where local data is kept.
 - To stop the local app, press Ctrl+C in the terminal that runs `pnpm dev`. Killing only the `pnpm` process can leave the `workerd` process running, which keeps the port in use.
-- `pnpm dev:ui` serves the UI with hot reload at `http://localhost:3000`, sending `/api` to a running `pnpm dev` on its port (8787 by default). Use it for layout work only: the API refuses sign-in, upload and other changes sent from port 3000.
+- `pnpm dev:ui` serves the UI with hot reload at `http://localhost:3000`, sending `/api` to `http://localhost:8787` (fixed in `apps/web/next.config.ts`). It always uses port 8787, so if `pnpm dev` runs on another port, `pnpm dev:ui` does not reach it. Use it for layout work only: the API refuses sign-in, upload and other changes sent from port 3000.
 
 ### Deploy (not yet run against Cloudflare)
 
@@ -92,11 +92,11 @@ flowchart LR
 
 **Ingestion.** An upload is stored in R2 as a new version and is not searchable yet. The ingest Workflow parses the file (PDFs in steps of 25 pages), chunks it, embeds the chunks, writes them to D1 and Vectorize, and waits until Vectorize returns them. Only then does it make the version live. Then it removes the old versions.
 
-**Question.** The question is embedded and searched in Vectorize, and also searched by keyword in D1 FTS5. Every Vectorize candidate is checked against D1: its version must be the live one, its document must be active and in scope, and it must belong to the workspace. The candidates are reranked. The evidence gate refuses when the evidence is weak, without calling a model. Otherwise the answer is generated, checked for numbers, quotes and citations, and streamed with its citations.
+**Question.** The question is embedded and searched in Vectorize, and also searched by keyword in D1 FTS5. Every Vectorize candidate is checked against D1: its version must be the live one, its document must be active and in scope, and it must belong to the workspace. The candidates are reranked. The evidence gate refuses when the evidence is weak; a refusal does not call the answer model (the question is still embedded and reranked first). Otherwise the answer is generated, checked for numbers, quotes and citations, and streamed with its citations.
 
 **Three isolation layers.** (1) Each workspace is its own Vectorize namespace, and queries filter on the versions in scope. (2) Every candidate passes a D1 check on workspace, live version, scope and embedding model. (3) SQL lives only in repositories that take the request's workspace, and a request for another workspace's id returns 404.
 
-**Versioning.** A replacement or re-index creates a new version. Only the version named by `documents.active_version_id` is searched. If a new version fails ingestion, the previous version stays active. After activation the older versions' vectors, chunks and files are removed. Their version rows stay.
+**Versioning.** A replacement or re-index creates a new version. Only the version named by `documents.active_version_id` is searched. If a new version fails ingestion, the previous version stays active. The failed version's vectors, chunks and temporary files are removed, but its original file stays in R2 until the whole document is deleted. After activation, the older versions' vectors, chunks and files are removed; their version rows stay, with no file or chunks.
 
 **Deletion with a receipt.** Deleting a document starts a Workflow. It removes vectors, chunks, insights and R2 objects, redacts the chat answers that cited the document, and then checks that nothing is left. Only a passed check marks the receipt `verified`. Deleting a URL source shows its receipt in the UI. Document deletion is in the API only (see section 8).
 
@@ -105,13 +105,13 @@ flowchart LR
 The six concerns are from SRS 1.2. Each one lists the mechanism and the test files that exercise it. "Partly met" means the gap is stated.
 
 **C1: "A wrong answer is worse than no answer, and I need to see where each answer came from."**
-Mechanism: the evidence gate refuses before any model call, and a citation check after generation checks numbers, quotes and citations, with one regeneration before a refusal. Every delivered citation opens its passage in the source panel. Tests: [gate.test.ts](packages/rag/src/gate/gate.test.ts), [verify.test.ts](packages/rag/src/verify/verify.test.ts), [gate.test.ts (API)](apps/api/test/db/gate.test.ts), [chat.test.ts](apps/api/test/db/chat.test.ts). Partly met: the thresholds are not calibrated on real models, the citation check is lexical and not a model check, and the eval ran on fake models only (section 7).
+Mechanism: the evidence gate refuses before the answer model is called, and a citation check after generation checks numbers, quotes and citations, with one regeneration before a refusal. Every delivered citation opens its passage in the source panel. Tests: [gate.test.ts](packages/rag/src/gate/gate.test.ts), [verify.test.ts](packages/rag/src/verify/verify.test.ts), [gate.test.ts (API)](apps/api/test/db/gate.test.ts), [chat.test.ts](apps/api/test/db/chat.test.ts). Partly met: the thresholds are not calibrated on real models, the citation check is lexical and not a model check, and the eval ran on fake models only (section 7).
 
 **C2: "My documents are private. Nobody else should ever see them, or anything taken from them."**
 Mechanism: the three isolation layers (section 4), no content in logs (`log()` takes an allow-list of fields), files served only through the API with `private, no-store`, and security headers on every response. Tests: [suite-isolation.test.ts](apps/api/test/db/suite-isolation.test.ts), [repos.test.ts](apps/api/test/db/repos.test.ts), [privacy-logs.test.ts](apps/api/test/db/privacy-logs.test.ts). Partly met: the remote isolation run has not been done. The code does not set or check zero-data-retention on model providers. No AI gateway is configured in `wrangler.jsonc`; if `AI_GATEWAY_ID` is set, model calls skip the gateway cache and gateway log collection.
 
 **C3: "I upload a newer version… can't have answers coming from the old one."**
-Mechanism: versions with one-batch activation, retrieval that reads only the active version, and a purge of superseded data after activation (ADR-006). If a new version fails ingestion, the previous version stays active and keeps answering. Tests: [suite-version-swap.test.ts](apps/api/test/db/suite-version-swap.test.ts), [reindex.test.ts](apps/api/test/db/reindex.test.ts). Partly met: if the purge of superseded data fails, nothing retries it (ADR-006). Old chat citations keep their snippets until the document is deleted.
+Mechanism: versions with one-batch activation, retrieval that reads only the active version, and a purge of superseded data after activation (ADR-006). If a new version fails ingestion, the previous version stays active and keeps answering. Tests: [suite-version-swap.test.ts](apps/api/test/db/suite-version-swap.test.ts), [reindex.test.ts](apps/api/test/db/reindex.test.ts). Partly met: the original file of a failed replacement stays in R2 until the document is deleted. A purge of superseded data that fails partway is retried by the next activation of the same document, not on a timer, so it can wait a long time (ADR-006). Old chat citations keep their snippets until the document is deleted.
 
 **C4: "Long PDFs full of tables, not neat text."**
 Mechanism: a PDF parser written for this app (ADR-003, ADR-011) that detects tables, joins tables across pages, repeats table headers in table chunks, and cites pages. Scanned pages go to OCR (ADR-014). Tests: [parse.test.ts](packages/rag/src/parse/parse.test.ts), [document.test.ts](packages/rag/src/parse/document.test.ts), [suite-table.test.ts](apps/api/test/db/suite-table.test.ts). Partly met: layouts the parser has not seen fall back to plain paragraphs. One citation test for a cell on page 21 is marked as a known failure (`it.fails`, issue #85). In the eval, table questions were answered correctly in 0 of 10 cases on fake models.
@@ -132,9 +132,9 @@ The full records are in [docs/decisions](docs/decisions). Each file has its cont
 | [ADR-001](docs/decisions/ADR-001-express-on-workers.md) | Express 5 runs inside the Worker, not in a Container | A Node compatibility bridge; the API cannot be deployed alone |
 | [ADR-002](docs/decisions/ADR-002-vectorize-namespace-and-d1-gate.md) | Vectorize proposes candidates, D1 decides ownership, live version and deletion | An extra D1 query per question; recall is limited by the gate |
 | [ADR-003](docs/decisions/ADR-003-own-pdf-layout-parser.md) | Own PDF parser, not `toMarkdown` for PDFs, not an external API | Heuristic layout rules; unseen layouts fall back to paragraphs |
-| [ADR-004](docs/decisions/ADR-004-refuse-first-evidence-gate.md) | Refuse first, with an evidence gate before any model call | Thresholds are not calibrated; answerable questions can be refused |
+| [ADR-004](docs/decisions/ADR-004-refuse-first-evidence-gate.md) | Refuse first, with an evidence gate before the answer model is called | Thresholds are not calibrated; answerable questions can be refused |
 | [ADR-005](docs/decisions/ADR-005-no-answer-cache.md) | No answer cache | A repeated question costs a full run |
-| [ADR-006](docs/decisions/ADR-006-purge-superseded-versions.md) | Purge superseded versions after activation | No history of old versions; a failed purge is not retried |
+| [ADR-006](docs/decisions/ADR-006-purge-superseded-versions.md) | Purge superseded versions after activation | No history of old versions; a failed purge waits for the next activation of the document |
 | [ADR-007](docs/decisions/ADR-007-better-auth-without-email-verification.md) | Better Auth with email and password, no email verification | Accounts are not checked against a mailbox; sign-up abuse needs Turnstile and rate limits |
 | [ADR-008](docs/decisions/ADR-008-ai-search-rejected.md) | Cloudflare AI Search rejected; the pipeline is built from primitives | More code to own and test |
 
@@ -157,7 +157,7 @@ pnpm eval --sweep --fakes
 
 > **Warning:** against a local app with fake models, you must pass `--fakes`. Without it the report says `Models: as configured on the server` and has no fake-model warning, so it looks like a real-model run. `--sweep` without `--fakes` starts Workers that use the real Workers AI and Vectorize bindings, which needs Cloudflare credentials.
 
-The figures move between runs with fake models. A second run on 11 Dec 2026 (plain `pnpm eval` against a `pnpm dev` app, not `--sweep`, and not committed) gave retrieval hit rate 55.9%, answer accuracy 17.6%, banner agreement 15.0%, 3 of 4 version questions answered correctly (one cited a different document), and 34 failed items. The table and the 33 failures below are the committed report's.
+Fake-model figures move between runs, so a rerun will not match the committed report exactly. The table and the 33 failures below are the committed report's.
 
 | Metric | Value | Target | Result |
 |---|---|---|---|
@@ -225,7 +225,7 @@ The planned document-library work is tracked as issue #28.
 | Vectorize writes are not visible at once | Ingestion waits for the vectors before a version goes live; deletion checks again before it writes `verified` |
 | Prompt injection inside documents | Sources are labelled as data and the system prompt tells the model to ignore instructions in them; the chat model has no tools |
 | Abuse of free sign-up (cost on Workers AI) | Turnstile on sign-up, `RL_SIGNUP` 5 per minute per IP, sign-in failure limit, and per-workspace quotas (500 MiB and 50 documents) |
-| Residual copies after delete (D1 Time Travel keeps history for 30 days) | Stated in this README and in [architecture.md](docs/architecture.md#15-residual-copies-after-delete-fr-75); the app cannot remove the history |
+| Residual copies after delete (D1 Time Travel keeps history for 30 days) | Stated in this README and in [architecture.md](docs/architecture.md#15-residual-copies-after-delete-fr-75); the app cannot remove the history. The original file of a failed replacement also stays in R2 until the document is deleted (section 4) |
 | One D1 database has a size and throughput limit | The 10 GB limit is stated in section 10. Per-tenant databases are not built |
 
 ## 10. Cost and scaling
@@ -249,7 +249,7 @@ Prices were read from Cloudflare's public pricing pages on **11 Dec 2026**. Chec
 | **100-page PDF in total** (OCR of scanned pages not included) | | **about $0.0085** |
 | One question (6k input + 500 output on gpt-oss-120b) | 6,000 × $0.35 / M + 500 × $0.75 / M | about $0.0025 |
 
-The insights figure is on the high side: the built insights step caps its input near 12,000 tokens (ADR-021, see `packages/rag/src/prompts/insights.ts`). A follow-up rewrite, or one regeneration after a failed check, adds to the question cost. The reranker and the query embedding are negligible. A refused question calls no model. A question uses about 225 neurons: (6,000 × 31,818 + 500 × 68,182) / 1,000,000 ≈ 225, using the neuron rates of 31,818 per M input tokens and 68,182 per M output tokens from the Workers AI pricing page. The free allowance of 10,000 neurons a day therefore covers about 44 such questions. An idle app costs about the $5 base fee.
+The insights figure is on the high side: the built insights step caps its input near 12,000 tokens (ADR-021, see `packages/rag/src/prompts/insights.ts`). A follow-up rewrite, or one regeneration after a failed check, adds to the question cost. The reranker and the query embedding are negligible. A refused question makes no answer-generation call. It costs the query embedding and the rerank, plus a follow-up rewrite when the chat already has messages (the rewrite uses `LLM_FALLBACK_MODEL`). A question uses about 225 neurons: (6,000 × 31,818 + 500 × 68,182) / 1,000,000 ≈ 225, using the neuron rates of 31,818 per M input tokens and 68,182 per M output tokens from the Workers AI pricing page. The free allowance of 10,000 neurons a day therefore covers about 44 such questions. An idle app costs about the $5 base fee.
 
 **Ceilings.** From SRS NFR-33, as the pages state them today:
 

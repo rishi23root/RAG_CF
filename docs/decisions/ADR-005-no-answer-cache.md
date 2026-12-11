@@ -11,7 +11,7 @@ A cache of answers, or of any other derived content (chunks, embeddings, rerank 
 
 The app keeps no cache of answers or other derived content. Each question runs the full pipeline (retrieval, gate, generation, verification) against the live index.
 
-Checked in code: no application cache API is used in `apps/api`, `apps/web` or `packages`. The HTTP responses for document and source routes send `Cache-Control: private, no-store`. When an AI gateway id is set (`AI_GATEWAY_ID`, optional, not in `wrangler.jsonc`), model calls pass `skipCache: true` and `collectLog: false` (`packages/providers/src/run.ts`).
+Checked in code: no application cache API is used in `apps/api`, `apps/web` or `packages`. Only some GET handlers set `Cache-Control: private, no-store`: the document list, document detail, chunk, and file download (`apps/api/src/routes/documents.ts`), the source list (`routes/sources.ts`), and the receipt (`routes/receipts.ts`). When an AI gateway id is set (`AI_GATEWAY_ID`, optional, not in `wrangler.jsonc`), model calls pass `skipCache: true` and `collectLog: false` (`packages/providers/src/run.ts`).
 
 ## Options turned down
 
@@ -20,7 +20,7 @@ Checked in code: no application cache API is used in `apps/api`, `apps/web` or `
 
 ## Consequences and trade-off
 
-- A repeated question costs one full model run. The cost estimate in the README assumes this.
+- A repeated question runs the pipeline again: embedding, rerank, and an answer-model call unless the gate refuses. The cost estimate in the README assumes this.
 - Latency for a repeated question is the same as for a new one. Latency has not been measured on the deployed Worker.
 - Deletion has fewer places to check: the chunk rows, the vectors, the R2 objects and the insights.
 

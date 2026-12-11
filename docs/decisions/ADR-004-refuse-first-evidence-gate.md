@@ -1,4 +1,4 @@
-# ADR-004: Refuse first, using an evidence gate before any LLM call
+# ADR-004: Refuse first, using an evidence gate before the answer model is called
 
 **Status:** Accepted.
 **Date:** 11 Dec 2026 (recorded after the fact from SRS 9.1 and the code)
@@ -9,7 +9,7 @@ The project requirements say a wrong answer is worse than no answer, and that ev
 
 ## Decision
 
-Retrieval ends with a deterministic gate, before any LLM call. `retrieveEvidence` is in `apps/api/src/services/retrieval.ts`; `decideEvidence` is in `packages/rag/src/gate/gate.ts`.
+Retrieval ends with a deterministic gate, before the answer model is called. The question is embedded and its candidates are reranked before the gate runs; those are the embedding and rerank models, not the answer model. `retrieveEvidence` is in `apps/api/src/services/retrieval.ts`; `decideEvidence` is in `packages/rag/src/gate/gate.ts`.
 
 1. The fused candidates (at most 24) are reranked with `RERANK_MODEL`. Sources with a rerank score at or above `RERANK_MIN` are kept, at most 8, best first.
 2. The decision is made in this order:
@@ -18,11 +18,11 @@ Retrieval ends with a deterministic gate, before any LLM call. `retrieveEvidence
    - top score at or above `T_ANSWER`: `answer`;
    - top score at or above `T_REFUSE` with at least two sources at or above `T_REFUSE`: `answer`;
    - otherwise: `low` (the answer is given with a low-confidence banner).
-3. A `refuse` decision calls no model. The reply is the refusal text, and up to 3 closest passages are shown as citations (`apps/api/src/services/answer.ts`).
+3. A `refuse` decision does not call the answer model. The question was still embedded and reranked to reach the gate, and a follow-up question may first be rewritten on `LLM_FALLBACK_MODEL`. The reply is the refusal text, and up to 3 closest passages are shown as citations (`apps/api/src/services/answer.ts`).
 4. The thresholds come from env vars (`T_REFUSE` 0.20, `T_ANSWER` 0.45, `RERANK_MIN` 0.10 in `wrangler.jsonc`). A missing or out-of-range value stops the request, so a NaN cannot switch refusals off.
 5. The gate is followed by a citation verifier after generation (ADR-020). The verifier can also turn an answer into a refusal.
 
-Rare terms (codes, numbers, capitalised words that are not sentence openers) get a keyword escape through full-text search when the top score is below `T_REFUSE` (ADR-018, rules 3 to 5).
+Rare terms get a keyword escape through full-text search when the top score is below `T_REFUSE` (ADR-018, rules 3 to 5). In `packages/rag/src/gate/terms.ts` (`isRare`), a word is rare when it contains a number; when it is a code (at least two letters, at least one capital, no lowercase letter); or when it starts with a capital and is not the pronoun I. A capitalised word at the start of a sentence is rare only if it is not a common opener (`COMMON_OPENERS`) and not a contraction. So a capitalised word that is not at a sentence start counts as rare, including ordinary nouns.
 
 ## Options turned down
 
