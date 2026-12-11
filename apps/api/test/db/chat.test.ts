@@ -382,6 +382,42 @@ describe("POST /api/chat/:id/messages, answered", () => {
   });
 });
 
+describe("POST /api/chat/:id/messages, long snippets", () => {
+  it("cuts a snippet with emoji by the schema's length, so the citations event still parses", async () => {
+    const acc = await account();
+    useScene(acc);
+    const active = await env.DB.prepare("SELECT active_version_id AS versionId FROM documents WHERE id = ?")
+      .bind(acc.documentId)
+      .first<{ versionId: string }>();
+    // The odd leading character makes a 300-code-point cut split a surrogate pair.
+    const chunkId = newId();
+    await chunks.insertChunks(acc.ctx, must(active, "active version").versionId, [
+      {
+        id: chunkId,
+        ordinal: 10,
+        kind: "text",
+        text: `x${"😀".repeat(400)} ${ANSWER_SENTENCE}`,
+        token_count: 10,
+      },
+    ]);
+    scene.vectors.ids = [chunkId];
+
+    const stream = await readStream(acc, QUESTION);
+
+    expect(stream.status).toBe(200);
+    expect(namesOf(stream.events)).not.toContain("error");
+    // Every raw event block parsed, so the client would have accepted the citations event.
+    expect(stream.events.length).toBe(stream.raw.split("\n\n").filter((b) => b.length > 0).length);
+    const citationEvent = stream.events.find((e) => e.event === "citations");
+    if (!citationEvent || citationEvent.event !== "citations") throw new Error("no citations");
+    const [citation] = citationEvent.data.citations;
+    expect(citation?.chunkId).toBe(chunkId);
+    expect(citation?.snippet.length).toBeLessThanOrEqual(300);
+    expect(citation?.snippet).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    expect(citation?.snippet.startsWith("x😀")).toBe(true);
+  });
+});
+
 describe("POST /api/chat/:id/messages, verification", () => {
   it("a made-up number is never answered: one regeneration, then a refusal", async () => {
     const acc = await account();
