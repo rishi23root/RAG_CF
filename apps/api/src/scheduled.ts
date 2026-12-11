@@ -62,8 +62,12 @@ export async function scheduled(
 ): Promise<void> {
   log("scheduled", { cron: controller.cron });
   if (controller.cron === "*/15 * * * *") {
-    await sweepDeletions(env);
-    await sweepAuthRows();
+    // finally: a failing deletion sweep must not skip the auth sweep. The error still propagates afterwards.
+    try {
+      await sweepDeletions(env);
+    } finally {
+      await sweepAuthRows();
+    }
   }
 }
 

@@ -30,6 +30,10 @@ describe("deleteExpiredAuthRows (issue #55)", () => {
     await insertRow("sweep-c-live-signin", "signin-failures:ip-3", now + MINUTE, now);
     await insertRow("sweep-d-live-turnstile", "turnstile-pass:ip-4", now + MINUTE, now);
     await insertRow("sweep-e-expired-other", "email-verification:someone", now - MINUTE, now);
+    // Near-miss identifiers: they share a prefix with a swept kind but are not one, so they must survive.
+    await insertRow("sweep-f-no-colon", "signin-failures", now - MINUTE, now);
+    await insertRow("sweep-g-letter-after-prefix", "signin-failuresX:someone", now - MINUTE, now);
+    await insertRow("sweep-h-turnstile-no-colon", "turnstile-pass", now - MINUTE, now);
 
     const deleted = await deleteExpiredAuthRows(now, 500);
 
@@ -38,6 +42,9 @@ describe("deleteExpiredAuthRows (issue #55)", () => {
     expect(left).toContain("sweep-c-live-signin");
     expect(left).toContain("sweep-d-live-turnstile");
     expect(left).toContain("sweep-e-expired-other");
+    expect(left).toContain("sweep-f-no-colon");
+    expect(left).toContain("sweep-g-letter-after-prefix");
+    expect(left).toContain("sweep-h-turnstile-no-colon");
     expect(left).not.toContain("sweep-a-expired-signin");
     expect(left).not.toContain("sweep-b-expired-turnstile");
   });
