@@ -23,7 +23,7 @@ export default defineConfig({
       `pnpm exec wrangler d1 migrations apply DB --local --persist-to ${STATE} -c wrangler.jsonc`,
       `pnpm exec wrangler dev --local -c wrangler.jsonc --port ${PORT} --persist-to ${STATE}` +
         ` --var APP_URL:${BASE_URL} --var BETTER_AUTH_SECRET:${authSecret}` +
-        ` --var TURNSTILE_SECRET_KEY:${TURNSTILE_TEST_SECRET}`,
+        ` --var TURNSTILE_SECRET_KEY:${TURNSTILE_TEST_SECRET} --var DOCCHAT_LOCAL_FAKES:1`,
     ].join(" && "),
     url: `${BASE_URL}/sign-in`,
     timeout: 600_000,

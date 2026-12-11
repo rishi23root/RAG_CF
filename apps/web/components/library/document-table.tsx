@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { PROCESSING_STATUSES, type DocumentSummary, type VersionStatus } from "@docchat/shared";
 
 const STATUS_LABEL: Record<VersionStatus, string> = {
@@ -82,7 +83,12 @@ export function DocumentTable({ documents }: { documents: DocumentSummary[] }) {
               className="border-b align-top target:bg-accent"
             >
               <td className="py-3 pr-4">
-                <div className="font-medium">{doc.title}</div>
+                <Link
+                  href={`/documents/${encodeURIComponent(doc.id)}`}
+                  className="font-medium underline underline-offset-4"
+                >
+                  {doc.title}
+                </Link>
                 <div className="text-xs text-muted-foreground">
                   {TYPE_LABEL[doc.mime] ?? doc.mime} · {SOURCE_LABEL[doc.source]}
                 </div>
