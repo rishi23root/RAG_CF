@@ -105,15 +105,23 @@ export function AddSourceDialog({ open, onClose, onAdded }: AddSourceDialogProps
         )}
 
         <div className="flex flex-wrap justify-end gap-2">
+          {/* aria-disabled, not disabled: a disabled button drops focus to the page body. */}
           <Button
             type="button"
             variant="outline"
-            disabled={pending}
-            onClick={() => ref.current?.close()}
+            aria-disabled={pending || undefined}
+            className="aria-disabled:opacity-50"
+            onClick={() => {
+              if (!pending) ref.current?.close();
+            }}
           >
             Cancel
           </Button>
-          <Button type="submit" disabled={pending}>
+          <Button
+            type="submit"
+            aria-disabled={pending || undefined}
+            className="aria-disabled:opacity-50"
+          >
             {pending ? "Adding…" : "Add source"}
           </Button>
         </div>

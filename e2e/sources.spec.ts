@@ -181,8 +181,12 @@ test("sync status, sync now, delete and receipts work without a reload (mocked, 
     .poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth))
     .toBeLessThanOrEqual(0);
 
-  await item.getByRole("button", { name: `Sync ${NAME} now` }).click();
+  // Keyboard only: Enter on Sync now must leave focus on that button while the sync runs.
+  const syncNow = item.getByRole("button", { name: `Sync ${NAME} now` });
+  await syncNow.focus();
+  await page.keyboard.press("Enter");
   await expect(item.getByText("Syncing", { exact: true })).toBeVisible();
+  await expect(syncNow).toBeFocused();
   remote[0]!.status = "idle";
   remote[0]!.lastSyncedAt = T2;
   await expect(item.getByText("Idle", { exact: true })).toBeVisible({ timeout: 10_000 });
@@ -199,6 +203,49 @@ test("sync status, sync now, delete and receipts work without a reload (mocked, 
   for (const receipt of RECEIPTS) {
     await expect(page.getByText(receipt.summary)).toBeVisible();
   }
+  // The removed Delete button held focus, so focus moves to the receipts heading.
+  await expect(page.getByRole("heading", { name: "Deletion receipts" })).toBeFocused();
+});
+
+test("a failed delete that hid the source on the server shows it gone once the dialog closes", async ({
+  page,
+}) => {
+  await openSources(page, userA);
+  const NAME = "example.net/failed-delete";
+  const remote: FakeSource[] = [
+    {
+      id: "01SOURCEFAILAAAAAAAAAAAAAA",
+      url: "https://example.net/failed-delete",
+      name: NAME,
+      status: "idle",
+      documentCount: 1,
+      lastSyncedAt: null,
+    },
+  ];
+  // The server removes the source, then reports a failure for the request.
+  await page.route("**/api/sources**", (route) => {
+    if (route.request().method() !== "DELETE") return handleSources(route, remote, []);
+    remote.length = 0;
+    return route.fulfill({
+      status: 500,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: { code: "INTERNAL", message: "The deletion could not finish.", requestId: "r" },
+      }),
+    });
+  });
+  await page.reload();
+
+  const item = card(page, NAME);
+  await expect(item).toBeVisible();
+  await item.getByRole("button", { name: `Delete ${NAME}` }).click();
+  const dialog = page.getByRole("dialog", { name: `Delete ${NAME}?` });
+  await dialog.getByRole("button", { name: "Delete source" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("The deletion could not finish.");
+
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(item).toHaveCount(0);
 });
 
 interface FakeSource {

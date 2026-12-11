@@ -78,18 +78,23 @@ export function DeleteSourceDialog({ open, source, onClose, onDeleted }: DeleteS
       )}
       <div className="mt-6 flex flex-wrap justify-end gap-2">
         {/* Cancel comes first in the dialog, so the browser focuses it when the dialog opens. */}
+        {/* aria-disabled, not disabled: a disabled button drops focus to the page body. */}
         <Button
           type="button"
           variant="outline"
-          disabled={pending}
-          onClick={() => ref.current?.close()}
+          aria-disabled={pending || undefined}
+          className="aria-disabled:opacity-50"
+          onClick={() => {
+            if (!pending) ref.current?.close();
+          }}
         >
           Cancel
         </Button>
         <Button
           type="button"
           variant="destructive"
-          disabled={pending}
+          aria-disabled={pending || undefined}
+          className="aria-disabled:opacity-50"
           onClick={() => void confirm()}
         >
           Delete source

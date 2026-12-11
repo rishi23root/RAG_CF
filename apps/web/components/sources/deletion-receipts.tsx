@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { DeletionReceipt } from "@docchat/shared";
 import { getReceipt } from "./api";
 import { POLL_MS } from "./format";
@@ -13,15 +13,28 @@ export interface DeletedSource {
 
 interface DeletionReceiptsProps {
   deleted: DeletedSource[];
+  /** Each change moves focus to the heading. The page bumps it after every confirmed delete. */
+  focusToken: number;
 }
 
-export function DeletionReceipts({ deleted }: DeletionReceiptsProps) {
+export function DeletionReceipts({ deleted, focusToken }: DeletionReceiptsProps) {
   const headingId = useId();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+
+  useEffect(() => {
+    if (focusToken > 0) headingRef.current?.focus();
+  }, [focusToken]);
+
   if (deleted.length === 0) return null;
 
   return (
-    <section aria-labelledby={headingId} aria-live="polite" className="flex flex-col gap-3">
-      <h2 id={headingId} className="text-base font-semibold tracking-tight">
+    <section aria-labelledby={headingId} className="flex flex-col gap-3">
+      <h2
+        id={headingId}
+        ref={headingRef}
+        tabIndex={-1}
+        className="text-base font-semibold tracking-tight"
+      >
         Deletion receipts
       </h2>
       <ul className="flex flex-col gap-3">

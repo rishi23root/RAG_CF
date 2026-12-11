@@ -38,6 +38,7 @@ export function SourceList() {
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<Source | null>(null);
   const [deleted, setDeleted] = useState<DeletedSource[]>([]);
+  const [receiptsFocus, setReceiptsFocus] = useState(0);
   const loaded = useRef(false);
   const requestSeq = useRef(0);
   const appliedSeq = useRef(0);
@@ -92,10 +93,17 @@ export function SourceList() {
     void refresh();
   }
 
+  // Closing the dialog refreshes the list, so a failed delete that the server applied shows the source gone.
+  function onDeleteDialogClose() {
+    setDeleting(null);
+    void refresh();
+  }
+
   function onDeleted(source: Source, receiptIds: string[]) {
     setDeleting(null);
     setDeleted((list) => [...list, { key: ++deletedKey.current, name: source.name, receiptIds }]);
-    void refresh();
+    // The Delete button being confirmed is removed with its card, so focus moves to the receipts heading.
+    setReceiptsFocus((n) => n + 1);
   }
 
   const uploads = sources?.find((s) => s.type === "upload") ?? UPLOADS;
@@ -103,48 +111,54 @@ export function SourceList() {
   const deletingNow =
     deleting === null ? null : (sources?.find((s) => s.id === deleting.id) ?? deleting);
 
+  // The live wrapper is always in the page, so a screen reader announces the receipts when they arrive.
+  // It has no box until it has content (not-empty:), so with nothing deleted it adds no space.
   return (
-    <div className="flex flex-col gap-6">
+    <div>
       <div className="flex justify-end">
         <Button type="button" onClick={() => setAdding(true)}>
           Add source
         </Button>
       </div>
 
-      {sources === null && loadError === null && (
-        <p className="text-muted-foreground">Loading your sources…</p>
-      )}
-      {sources === null && loadError !== null && (
-        <Alert variant="destructive" className="flex flex-col items-start gap-3">
-          <AlertDescription>{loadError}</AlertDescription>
-          <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
-            Try again
-          </Button>
-        </Alert>
-      )}
+      <div className="mt-6 flex flex-col gap-6">
+        {sources === null && loadError === null && (
+          <p className="text-muted-foreground">Loading your sources…</p>
+        )}
+        {sources === null && loadError !== null && (
+          <Alert variant="destructive" className="flex flex-col items-start gap-3">
+            <AlertDescription>{loadError}</AlertDescription>
+            <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
+              Try again
+            </Button>
+          </Alert>
+        )}
 
-      {sources !== null && (
-        <>
-          <ul className="flex flex-col gap-4">
-            {[uploads, ...imported].map((source) => (
-              <SourceCard
-                key={source.id}
-                source={source}
-                sync={syncState[source.id]}
-                onSync={() => void syncNow(source)}
-                onDelete={() => openDelete(source)}
-              />
-            ))}
-          </ul>
-          {imported.length === 0 && (
-            <p className="text-muted-foreground">
-              No imported sources yet. Add a URL to import a web page.
-            </p>
-          )}
-        </>
-      )}
+        {sources !== null && (
+          <>
+            <ul className="flex flex-col gap-4">
+              {[uploads, ...imported].map((source) => (
+                <SourceCard
+                  key={source.id}
+                  source={source}
+                  sync={syncState[source.id]}
+                  onSync={() => void syncNow(source)}
+                  onDelete={() => openDelete(source)}
+                />
+              ))}
+            </ul>
+            {imported.length === 0 && (
+              <p className="text-muted-foreground">
+                No imported sources yet. Add a URL to import a web page.
+              </p>
+            )}
+          </>
+        )}
+      </div>
 
-      <DeletionReceipts deleted={deleted} />
+      <div aria-live="polite" className="not-empty:mt-6">
+        <DeletionReceipts deleted={deleted} focusToken={receiptsFocus} />
+      </div>
 
       <AddSourceDialog
         open={adding}
@@ -154,7 +168,7 @@ export function SourceList() {
       <DeleteSourceDialog
         open={deleting !== null}
         source={deletingNow}
-        onClose={() => setDeleting(null)}
+        onClose={onDeleteDialogClose}
         onDeleted={onDeleted}
       />
     </div>
@@ -214,13 +228,17 @@ function SourceCard({ source, sync, onSync, onDelete }: SourceCardProps) {
 
       {!isUpload && (
         <div className="flex flex-wrap gap-2">
+          {/* aria-disabled, not disabled: a disabled button drops focus to the page body. */}
           <Button
             type="button"
             variant="outline"
             size="sm"
-            disabled={busy}
+            aria-disabled={busy || undefined}
+            className="aria-disabled:opacity-50"
             aria-label={`Sync ${source.name} now`}
-            onClick={onSync}
+            onClick={() => {
+              if (!busy) onSync();
+            }}
           >
             Sync now
           </Button>
