@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ACCEPTED_EXTENSIONS, fileProblem, type DocumentDetail } from "@docchat/shared";
+import { ACCEPTED_EXTENSIONS, LIMITS, fileProblem, type DocumentDetail } from "@docchat/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ApiFailure, getDocumentDetail, reindexDocument, uploadDocument } from "./api";
@@ -12,7 +12,7 @@ const ACCEPT = ACCEPTED_EXTENSIONS.map((ext) => `.${ext}`).join(",");
 
 const FAILURE_REASONS = new Map<string, string>([
   ["ENCRYPTED_PDF", "the PDF is password-protected"],
-  ["TOO_MANY_PAGES", "it has more than 300 pages"],
+  ["TOO_MANY_PAGES", `it has more than ${LIMITS.maxPdfPages} pages`],
   ["NO_TEXT", "no readable text was found"],
   ["PARSE_ERROR", "the file could not be read"],
   ["EMBED_ERROR", "we could not process its text"],

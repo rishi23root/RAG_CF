@@ -186,7 +186,7 @@ async function writeVersion(ctx: Ctx, write: VersionWrite): Promise<number> {
       deleteOriginal(write.key),
     ]);
     if (err instanceof Error && err.message.includes("document_versions.version_no")) {
-      throw new AppError("VERSION_CONFLICT", 409, "This document changed while you uploaded. Try again.");
+      throw new AppError("VERSION_CONFLICT", 409, "This document changed in the meantime. Try again.");
     }
     throw err;
   }
