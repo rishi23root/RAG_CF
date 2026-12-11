@@ -2,14 +2,20 @@ import { expect, test } from "@playwright/test";
 import { makeEncryptedPdf } from "../packages/rag/src/parse/testing/fixture-pdfs";
 import { box, log } from "./chat-stream";
 import { signUp } from "./sign-up";
+import { storedZip } from "./stored-zip";
 
 // The version-swap flow of SRS 7.5, against the real Worker with the local fakes (see playwright.config.ts).
 // Answers are real: the local chat model quotes the first sentence of source [1], so each answer shows
 // which version it came from through its chip. One sign-up covers the whole flow (5 per minute per IP).
 
 const QUESTION = "How long is the notice period?";
-// No HTML converter exists locally, so this parse step retries with delays and stays processing.
-const HTML = "<!doctype html><html><body><p>Notice period: 90 days.</p></body></html>";
+// No Office converter exists locally, so a DOCX parse step retries with delays and stays processing.
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const docx = () =>
+  storedZip({
+    "[Content_Types].xml": "<Types/>",
+    "word/document.xml": "<document><p>Notice period: 90 days.</p></document>",
+  });
 
 const tag = Math.random().toString(36).slice(2, 8);
 const fileName = `notice-${tag}.txt`;
@@ -93,14 +99,14 @@ test("replacing a document moves the header and every answer to the new version"
   });
 
   // Local dev returns an upload that succeeds only after its ingest, so the processing window is shown with a
-  // version whose parse step retries (see HTML above). It is last, so nothing has to wait for the retries to
+  // version whose parse step retries (see DOCX above). It is last, so nothing has to wait for the retries to
   // end. The case of a version that is processing and then succeeds is covered by
   // apps/api/test/db/reindex.test.ts.
   await test.step("while a new version is processing, answers still come from v4", async () => {
     await page.getByLabel("New version file").setInputFiles({
-      name: `${tag}.html`,
-      mimeType: "text/html",
-      buffer: Buffer.from(HTML),
+      name: `${tag}.docx`,
+      mimeType: DOCX,
+      buffer: docx(),
     });
     const status = page.getByRole("status", { name: "Version status" });
     const processing = /Processing v5… \d+% Still answering from v4\./;
