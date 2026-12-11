@@ -9,7 +9,7 @@ import type { ChatModel, ChatRequest, EmbeddingProvider, Reranker } from "@docch
 import { FakeMarkdownConverter, FakeOcrProvider } from "@docchat/providers/fakes";
 import { createApp } from "../../src/app";
 import type { ChatDeps } from "../../src/routes/chat";
-import { LocalSourceChatModel } from "../../src/lib/local-fakes";
+import { LocalSourceChatModel, shareOfWords } from "../../src/lib/local-fakes";
 import type { VectorStore } from "../../src/lib/vectors";
 import { FakeVectorStore, TestEmbedder, type User } from "./ingest-helpers";
 
@@ -25,27 +25,6 @@ export function api(user: User, method: string, path: string, body?: unknown): P
 }
 
 // ---- lexical reranker -----------------------------------------------------------------
-
-const STOP_WORDS = new Set([
-  "about", "from", "have", "that", "their", "there", "this", "what", "when", "where", "which", "with", "your",
-  "does", "into", "will", "than", "much", "many", "more", "over", "are", "can", "how", "who", "why", "was",
-]);
-
-/** Lowercase words of at least four letters or digits, without common question words. */
-function contentWords(text: string): string[] {
-  const words = text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-  return words.filter((w) => w.length >= 4 && !STOP_WORDS.has(w));
-}
-
-/** The share of the question's content words that the passage contains. */
-function shareOfWords(query: string, passage: string): number {
-  const wanted = new Set(contentWords(query));
-  if (wanted.size === 0) return 0;
-  const have = new Set(contentWords(passage));
-  let hits = 0;
-  for (const word of wanted) if (have.has(word)) hits += 1;
-  return hits / wanted.size;
-}
 
 /** Scores a passage by the share of the question's words it holds, and keeps every passage it was given. */
 export class LexicalReranker implements Reranker {

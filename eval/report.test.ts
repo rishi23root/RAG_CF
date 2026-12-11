@@ -133,7 +133,7 @@ describe("renderReport header and escaping", () => {
     expect(report).toContain("**");
     expect(report).toContain("fake models");
     expect(report).toContain("hashed-word embeddings");
-    expect(report).toContain("position-based reranker");
+    expect(report).toContain("word-overlap reranker");
     expect(report).toContain("first-sentence answerer");
     expect(report).toContain("local fakes");
   });

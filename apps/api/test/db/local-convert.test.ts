@@ -24,6 +24,14 @@ const PAGE_HTML =
   "<p>The harbor lanterns are lit every evening at dusk.</p></main><script>SCRIPTTEXT</script></body></html>";
 const PAGE_QUESTION = "When are the harbor lanterns lit?";
 
+// A page that shares one word with the unanswerable question below ("point"), and nothing else.
+const WALK_URL = "https://docs.example.com/local-walk-guide";
+const WALK_HTML =
+  "<!doctype html><html><head><title>Walk guide</title></head><body><main><h1>Harbor walk</h1>" +
+  "<p>The point of the harbor walk is the view over the bay.</p></main></body></html>";
+const WALK_ANSWERABLE = "Which view does the harbor walk give?";
+const WALK_UNANSWERABLE = "What is the boiling point of zorbium?";
+
 const CSV_NAME = "ferry-timetable.csv";
 const CSV_TEXT = "Pier,Departure,Ferry\nNorth Pier,06:10,Blue Line\nSouth Quay,18:45,Green Line\n";
 const CSV_QUESTION = "Which ferry leaves from the South Quay?";
@@ -46,8 +54,9 @@ function localDeps(): IngestDeps {
 
 const fakeFetch = async (input: RequestInfo | URL): Promise<Response> => {
   const url = input instanceof Request ? input.url : String(input);
-  if (url !== PAGE_URL) return new Response("Not found", { status: 404 });
-  return new Response(PAGE_HTML, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  const html = url === PAGE_URL ? PAGE_HTML : url === WALK_URL ? WALK_HTML : null;
+  if (html === null) return new Response("Not found", { status: 404 });
+  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
 };
 
 let sessions: WorkflowIntrospector[] = [];
@@ -113,5 +122,33 @@ describe("local mode: a document reaches Ready and a question cites it", { timeo
 
     const answer = await askAbout(user, CSV_QUESTION);
     expect(answer.citations.some((c) => c.documentId === up.documentId)).toBe(true);
+  });
+});
+
+describe("local mode: the evidence gate refuses what the document does not say", { timeout: 60_000 }, () => {
+  it("refuses a question that shares one word with the page, and answers one the page covers", async () => {
+    const user = await newUser();
+    const sync = await introspectWorkflow(env.SYNC_WF);
+    const ingest = await introspectWorkflow(env.INGEST_WF);
+    sessions.push(sync, ingest);
+
+    const res = await api(user, "POST", "/sources", { type: "url", url: WALK_URL });
+    expect(res.status).toBe(202);
+    const { sourceId } = CreateSourceResponseSchema.parse(await res.json());
+    const [syncRun] = (await sync.get()).slice(-1);
+    await syncRun?.waitForStatus("complete");
+    const [ingestRun] = (await ingest.get()).slice(-1);
+    await ingestRun?.waitForStatus("complete");
+    const [doc] = await rows<{ id: string }>("SELECT id FROM documents WHERE source_id = ?", sourceId);
+    const versionId = await activeVersionOf(doc?.id ?? "");
+    expect((await versionState(versionId ?? "")).status).toBe("ready");
+
+    // "boiling" and "zorbium" are missing from the page, so one word in three is found: far below the refuse threshold.
+    const unanswerable = await askAbout(user, WALK_UNANSWERABLE);
+    expect(unanswerable.status).toBe("refused");
+
+    const answerable = await askAbout(user, WALK_ANSWERABLE);
+    expect(["answered", "partial"]).toContain(answerable.status);
+    expect(answerable.citations.some((c) => c.documentId === doc?.id)).toBe(true);
   });
 });

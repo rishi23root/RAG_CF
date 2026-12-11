@@ -62,7 +62,7 @@ describe("appDeps", () => {
     const deps = appDeps(local);
     expect(deps.local).toBe(true);
     expect(deps.providers.embedder.model).toBe("local-hash");
-    expect(deps.providers.reranker.model).toBe("fake-rerank");
+    expect(deps.providers.reranker.model).toBe("local-overlap");
   });
 
   it("the local converter refuses PDF and office conversion", async () => {
