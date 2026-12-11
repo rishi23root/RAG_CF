@@ -209,7 +209,7 @@ See section 15 for what remains outside the app after a delete.
 - Every upload or replacement creates a new `document_versions` row with a new `version_no` for the document. The unique index on `(document_id, version_no)` stops two uploads from taking the same number.
 - `documents.active_version_id` names the live version. Retrieval reads only that version (ADR-002).
 - A version becomes live in one D1 batch (`activateVersion`). Ingestion only does this after the visibility check passes.
-- After activation, `purge-old` removes each older version's vectors, chunk rows, insight row, R2 prefix and `r2_key`. The version row stays with status `superseded` (ADR-006). If the purge fails partway, the superseded data stays until the next activation of the same document runs `purge-old` again. No scheduled job retries it.
+- After activation, `purge-old` removes each older version's vectors, chunk rows, insight row, R2 prefix and `r2_key`. The version row stays with status `superseded` (ADR-006). If the purge fails partway, what it had not removed yet stays until the next activation of the same document runs `purge-old` again. No scheduled job retries it.
 - Earlier chat answers keep their citation snippets (up to 300 characters). Only deleting the document redacts them.
 - Re-index copies the active original to the new version's key and runs ingestion again (ADR-023). It returns 409 while the newest version has not finished ingesting.
 - Version history is not kept in the sense of content: a superseded version's row stays with its metadata (filename, hash, size, page count and status), but its file, chunk rows, vectors and insight row are removed. A version-history panel is not built.
