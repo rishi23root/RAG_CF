@@ -12,7 +12,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Only pull requests cancel an older run. A quick second merge to main must not cancel the first main run.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   WRANGLER_SEND_METRICS: "false"
@@ -40,8 +41,9 @@ jobs:
       - name: Integration tests (Workers pool, local D1 and fakes)
         run: pnpm exec vitest run -c apps/api/test/db/vitest.config.ts
 
-  # This is the check to require on main (NFR-08). It runs the cross-workspace isolation suite and the
-  # repository tests on their own, so a failure here is visible before the rest of the suite runs.
+  # This is the check to require on main (NFR-08). It runs the cross-workspace isolation suite, the repository
+  # tests and the retrieval tests on their own, so a failure here is visible before the rest of the suite runs.
+  # Retrieval reads must never return another workspace's data (CLAUDE.md rule 1 and 2).
   isolation:
     name: isolation
     runs-on: ubuntu-latest
@@ -56,8 +58,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Isolation suite and repository tests
-        run: pnpm exec vitest run -c apps/api/test/db/vitest.config.ts suite-isolation repos
+      - name: Isolation suite, repository and retrieval tests
+        run: pnpm exec vitest run -c apps/api/test/db/vitest.config.ts suite-isolation repos retrieval
 
   gitleaks:
     name: gitleaks

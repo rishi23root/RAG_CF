@@ -38,15 +38,21 @@ const THREE_PAGE_FIRST = 20;
 const THREE_PAGE_LAST = 22;
 const BORDERLESS_PAGE = 31;
 
-/** Expected cells, written out. Region rows: 120 rows, 40 per page. Department row: Logistics on page 31. */
+/**
+ * Expected cells, written out. Region rows: 120 rows, 40 per page. Department row: Logistics on page 31.
+ * `span` is the citation's pageStart and pageEnd as the product gives them today. A cross-page table is cited with
+ * the whole table's span, not the page the cell is on: 20-22 for the 3-page table (issue #85). Only the one-page
+ * table is cited with its own page.
+ */
 const CELLS = [
-  { question: "What was Q1 revenue for Region Harbor?", page: 20, value: "10,011" },
-  { question: "What was Q3 revenue for Region West?", page: 21, value: "16,005" },
-  { question: "What was Q4 revenue for Region Falcon?", page: 22, value: "21,962" },
+  { question: "What was Q1 revenue for Region Harbor?", page: 20, value: "10,011", span: [20, 22] },
+  { question: "What was Q3 revenue for Region West?", page: 21, value: "16,005", span: [20, 22] },
+  { question: "What was Q4 revenue for Region Falcon?", page: 22, value: "21,962", span: [20, 22] },
   {
     question: "What were the Software costs for Logistics?",
     page: BORDERLESS_PAGE,
     value: "1,145",
+    span: [31, 31],
   },
 ] as const;
 
@@ -238,8 +244,8 @@ describe("table PDF: headers and cell numbers (SRS 7.7)", { timeout: 180_000 }, 
   });
 
   it.each(CELLS)(
-    'answers "$question" with $value from page $page, citing that page',
-    async ({ question, page, value }) => {
+    'answers "$question" with $value, citing pages $span',
+    async ({ question, value, span }) => {
       const conversationId = await chat.newConversation(user);
       const asked = await chat.ask(user, conversationId, question);
 
@@ -253,18 +259,25 @@ describe("table PDF: headers and cell numbers (SRS 7.7)", { timeout: 180_000 }, 
           citation.chunkId,
         );
         expect(cited?.text ?? "").toContain(value);
-        if (page === BORDERLESS_PAGE) {
-          expect(citation.pageStart).toBe(BORDERLESS_PAGE);
-          expect(citation.pageEnd).toBe(BORDERLESS_PAGE);
-        } else {
-          expect(citation.pageStart).toBeGreaterThanOrEqual(THREE_PAGE_FIRST);
-          expect(citation.pageEnd).toBeLessThanOrEqual(THREE_PAGE_LAST);
-        }
-        expect(citation.pageStart).not.toBeNull();
-        expect(citation.pageEnd).not.toBeNull();
-        expect(citation.pageStart ?? Number.NaN).toBeLessThanOrEqual(page);
-        expect(citation.pageEnd ?? Number.NaN).toBeGreaterThanOrEqual(page);
+        expect(citation.pageStart).toBe(span[0]);
+        expect(citation.pageEnd).toBe(span[1]);
       }
     },
   );
+
+  // Open gap, issue #85: a cell of the cross-page table is cited with the whole table's span (20-22), not with the
+  // page it is on. This expected failure passes while that gap is open. It starts failing once citations name the
+  // cell's own page, which is the moment to turn it into a plain test.
+  it.fails("cites a cell of the 3-page table with its own page, 21 (open gap, issue #85)", async () => {
+    const conversationId = await chat.newConversation(user);
+    const asked = await chat.ask(user, conversationId, "What was Q3 revenue for Region West?");
+
+    expect(asked.status).toBe("answered");
+    expect(asked.content).toContain("16,005");
+    expect(asked.citations.length).toBeGreaterThan(0);
+    for (const citation of asked.citations) {
+      expect(citation.pageStart).toBe(21);
+      expect(citation.pageEnd).toBe(21);
+    }
+  });
 });

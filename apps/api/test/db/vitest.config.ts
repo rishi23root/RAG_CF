@@ -31,7 +31,8 @@ export default defineConfig(async () => ({
     root: here,
     include: ["*.test.ts"],
     setupFiles: [path.join(here, "apply-migrations.ts")],
-    // The PDF tests (parse a 40-page fixture, run the workflow steps) take over 5 s on a loaded machine.
+    // The makeTextPdf parse test in ingest.test.ts took 5.8 s on a loaded machine, over the 5 s default.
+    // 30 s matches the root vitest.config.ts.
     testTimeout: 30_000,
   },
 }));

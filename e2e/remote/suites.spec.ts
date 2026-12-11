@@ -270,8 +270,11 @@ test.describe("version swap", () => {
         checked += 1;
       }
     }
-    // Zero would mean version 2 was active before the first question, so nothing was checked.
-    expect(checked).toBeGreaterThan(0);
+    // Zero would mean version 2 was active before any question could be compared.
+    expect(
+      checked,
+      "version 2 was active before any question could be compared, so the in-flight half of SRS 7.5 was not checked; run again",
+    ).toBeGreaterThan(0);
   });
 
   test("after version 2 is active, five of five answers say 60 days and cite version 2", async () => {
