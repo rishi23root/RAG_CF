@@ -10,6 +10,7 @@ import {
   DocumentDetailSchema,
   DocumentIdSchema,
   DocumentListResponseSchema,
+  ListDocumentsQuerySchema,
   LIMITS,
   PROCESSING_STATUSES,
   ReindexResponseSchema,
@@ -423,24 +424,56 @@ function summarize(
     versionNo: shown.version_no,
     sizeBytes: shown.size_bytes,
     pageCount: shown.page_count,
+    hasActiveVersion: document.active_version_id !== null,
     createdAt: document.created_at,
     updatedAt: document.updated_at,
   };
 }
 
+type ListQuery = z.output<typeof ListDocumentsQuerySchema>;
+
+const COMPARATORS: Record<ListQuery["sort"], (a: DocumentSummary, b: DocumentSummary) => number> = {
+  updated: (a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+  name: (a, b) =>
+    a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: "base" }) ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+  size: (a, b) => b.sizeBytes - a.sizeBytes || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+};
+
+function matchesStatus(filter: NonNullable<ListQuery["status"]>, status: DocumentSummary["status"]): boolean {
+  if (filter === "ready") return status === "ready";
+  if (filter === "failed") return status === "failed";
+  return (PROCESSING_STATUSES as readonly string[]).includes(status);
+}
+
+/** Filters and sorts the caller's list. The rows are already scoped to the workspace; this only narrows them. */
+function filterAndSort(items: DocumentSummary[], query: ListQuery): DocumentSummary[] {
+  const needle = query.q?.toLowerCase() ?? "";
+  return items
+    .filter(
+      (item) =>
+        (needle === "" || item.title.toLowerCase().includes(needle)) &&
+        (query.status === undefined || matchesStatus(query.status, item.status)) &&
+        (query.source === undefined || item.source === query.source),
+    )
+    .sort(COMPARATORS[query.sort]);
+}
+
 const listDocumentsHandler: RequestHandler = async (req, res, next) => {
   try {
     const ctx = requireCtx(req);
+    const query = parseBody(ListDocumentsQuerySchema, req.query);
     const [documents, versions, sources] = await Promise.all([
       listDocuments(ctx),
       listVersions(ctx),
       listSources(ctx),
     ]);
-    const items = documents.flatMap((document) => {
+    const summaries = documents.flatMap((document) => {
       if (document.state !== "active") return [];
       const picked = pickVersions(document, versions);
       return picked ? [summarize(document, sources, picked)] : [];
     });
+    const items = filterAndSort(summaries, query);
     const body: DocumentListResponse = DocumentListResponseSchema.parse({ items });
     res.setHeader("Cache-Control", "private, no-store");
     res.json(body);
