@@ -1,6 +1,6 @@
 import { createWorkersAiProviders, isLocalDevRequest, type AiBinding, type Providers } from "@docchat/providers";
 import { FakeOcrProvider, FakeReranker } from "@docchat/providers/fakes";
-import { createLocalVectorStore, LocalHashEmbedder, LocalSourceChatModel } from "./local-fakes";
+import { createLocalVectorStore, LocalHashEmbedder, LocalMarkdownConverter, LocalSourceChatModel } from "./local-fakes";
 import { createVectorizeStore, type VectorStore } from "./vectors";
 
 /** Explicit local switch. Only the exact value "1" counts, and only with a local APP_URL (see useLocalFakes). */
@@ -27,13 +27,6 @@ export function useLocalFakes(env: { APP_URL?: string; [LOCAL_FAKES_VAR]?: strin
   return isLocalDevRequest(appUrl, hostname);
 }
 
-// Local converter: PDF/DOCX conversion needs Workers AI toMarkdown, which local mode does not have.
-const UNAVAILABLE_CONVERTER = {
-  toMarkdown(): Promise<string> {
-    return Promise.reject(new Error("converter unavailable in local mode"));
-  },
-};
-
 export function appDeps(env: CloudflareEnv): AppDeps {
   if (useLocalFakes(env)) {
     const providers: Providers = {
@@ -42,7 +35,7 @@ export function appDeps(env: CloudflareEnv): AppDeps {
       chat: new LocalSourceChatModel(),
       fallbackChat: new LocalSourceChatModel(),
       ocr: new FakeOcrProvider(""),
-      converter: UNAVAILABLE_CONVERTER,
+      converter: new LocalMarkdownConverter(),
     };
     return { providers, vectors: createLocalVectorStore(env.FILES), local: true };
   }
