@@ -16,6 +16,7 @@ import { ChunkResponseSchema, DocumentDetailSchema, type DocumentDetail } from "
 import { send, ChatFailure } from "@/components/chat/api";
 import type { Citation } from "@/components/chat/events";
 import { pageLabel } from "@/components/citations/pages";
+import { WebSource } from "@/components/citations/web-source";
 import { Button } from "@/components/ui/button";
 import { Passage } from "./passage";
 import "./source-panel.css";
@@ -177,13 +178,16 @@ function SourceBody({ citation }: { citation: Citation }) {
 
   const pages = pageLabel(citation);
   const meta = (
-    <p className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-      v{citation.versionNo}
-      {pages && <span>· {pages}</span>}
-      {(citation.source === "ocr" || (loaded.state === "ready" && loaded.chunk.kind === "ocr")) && (
-        <span className="rounded border px-1 font-medium">OCR</span>
-      )}
-    </p>
+    <>
+      <p className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        v{citation.versionNo}
+        {pages && <span>· {pages}</span>}
+        {(citation.source === "ocr" || (loaded.state === "ready" && loaded.chunk.kind === "ocr")) && (
+          <span className="rounded border px-1 font-medium">OCR</span>
+        )}
+      </p>
+      <WebSource citation={citation} className="mb-3 text-sm" />
+    </>
   );
   const quote = (
     <blockquote className="border-l-2 pl-3 text-sm whitespace-pre-wrap">
