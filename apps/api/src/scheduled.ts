@@ -1,3 +1,4 @@
+import { deleteExpiredAuthRows } from "./db/auth-db";
 import { createReceipt, findReceiptForTarget } from "./db/repos/receipts";
 import { listStuckDeletions } from "./db/repos/system";
 import type { Ctx } from "./db/types";
@@ -8,6 +9,8 @@ import { startDeletion, type DeleteParams } from "./workflows/delete";
 const STUCK_AFTER_MS = 15 * 60_000;
 /** Most documents one sweep restarts. */
 const SWEEP_LIMIT = 50;
+/** Most expired auth helper rows one sweep deletes. */
+const AUTH_SWEEP_LIMIT = 500;
 /** Instance statuses that are still running or will run again: the sweeper leaves these alone. */
 const LIVE_STATUSES = new Set<string>(["queued", "running", "waiting", "paused", "waitingForPause"]);
 
@@ -58,5 +61,18 @@ export async function scheduled(
   _ctx: ExecutionContext,
 ): Promise<void> {
   log("scheduled", { cron: controller.cron });
-  if (controller.cron === "*/15 * * * *") await sweepDeletions(env);
+  if (controller.cron === "*/15 * * * *") {
+    await sweepDeletions(env);
+    await sweepAuthRows();
+  }
+}
+
+/** Deletes expired sign-in failure and Turnstile pass rows, 500 a run (issue #55). Logs the count only. */
+export async function sweepAuthRows(): Promise<void> {
+  try {
+    const count = await deleteExpiredAuthRows(Date.now(), AUTH_SWEEP_LIMIT);
+    log("auth.sweep", { count });
+  } catch {
+    log("auth.sweep_failed", {});
+  }
 }

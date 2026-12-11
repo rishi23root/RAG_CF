@@ -55,6 +55,11 @@ export function log(event: string, fields: LogFields = {}): void {
   for (const [key, value] of Object.entries(parsed.data)) {
     if (value !== undefined) kept[key] = value;
   }
+  // The raw workspace id never reaches the line: callers pass it, the line carries its hash (CLAUDE.md, rule 4).
+  if (typeof fields.workspaceId === "string") {
+    delete kept.workspaceId;
+    kept.workspaceHash = workspaceHash(fields.workspaceId);
+  }
   console.log(JSON.stringify({ event, ...kept }));
 }
 

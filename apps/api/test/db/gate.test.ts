@@ -4,6 +4,7 @@ import type { EmbeddingProvider, Reranker } from "@docchat/providers";
 import { FakeChatModel } from "@docchat/providers/fakes";
 import { parseGateThresholds } from "@docchat/rag";
 import { newId } from "../../src/lib/ids";
+import { workspaceHash } from "../../src/lib/log";
 import type { VectorStore } from "../../src/lib/vectors";
 import { retrieveEvidence, type EvidenceDeps, type EvidenceResult } from "../../src/services/retrieval";
 import type { Ctx } from "../../src/db/types";
@@ -423,7 +424,8 @@ describe("retrieveEvidence gate", () => {
     const { gate, lines } = await gateLog(ctx, store, question);
 
     expect(gate).toBeDefined();
-    expect(gate).toMatchObject({ event: "retrieval.gate", workspaceId: ctx.workspaceId, count: 2 });
+    expect(gate).toMatchObject({ event: "retrieval.gate", workspaceHash: workspaceHash(ctx.workspaceId), count: 2 });
+    expect(gate).not.toHaveProperty("workspaceId");
     expect(typeof gate?.topScore).toBe("number");
     expect(gate?.refused).toBe(0);
 
@@ -438,7 +440,7 @@ describe("retrieveEvidence gate", () => {
     const question = "What does ZX7741 cover for shipping?";
     const { gate, lines } = await gateLog(ctx, store, question);
 
-    expect(gate).toMatchObject({ event: "retrieval.gate", workspaceId: ctx.workspaceId });
+    expect(gate).toMatchObject({ event: "retrieval.gate", workspaceHash: workspaceHash(ctx.workspaceId) });
     expect(gate?.refused).toBe(1);
     expect(typeof gate?.topScore).toBe("number");
     expect(gate?.topScore).toBeCloseTo(1 / 3);

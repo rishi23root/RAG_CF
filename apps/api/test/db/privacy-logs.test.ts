@@ -3,6 +3,7 @@ import { createExecutionContext, introspectWorkflow, type WorkflowIntrospector }
 import { httpServerHandler } from "cloudflare:node";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DeleteDocumentResponseSchema } from "@docchat/shared";
+import { workspaceHash } from "../../src/lib/log";
 import type { ChatModel, ChatRequest, EmbeddingProvider, Reranker } from "@docchat/providers";
 import { FakeMarkdownConverter, FakeOcrProvider } from "@docchat/providers/fakes";
 import { createApp } from "../../src/app";
@@ -252,6 +253,9 @@ describe("no content reaches the logs (T-25)", { timeout: 120_000 }, () => {
     expect(upload?.requestId).toEqual(expect.any(String));
     expect(JSON.stringify(requestLines)).not.toContain(user.workspaceId);
     const text = allLogText();
+    // No captured line of any kind carries the raw workspace id: the hash stands in for it.
+    expect(text).not.toContain(user.workspaceId);
+    expect(text).toContain(workspaceHash(user.workspaceId));
     for (const sentinel of sentinels) expect(text, `log holds ${sentinel}`).not.toContain(sentinel);
   });
 });

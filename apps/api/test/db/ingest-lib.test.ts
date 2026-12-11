@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { describe, expect, it, vi } from "vitest";
 import { newId } from "../../src/lib/ids";
-import { log } from "../../src/lib/log";
+import { log, workspaceHash } from "../../src/lib/log";
 import { visibilityDelaysMs } from "../../src/lib/backoff";
 import { createVectorizeStore } from "../../src/lib/vectors";
 import { getJson, putJson, deletePrefix } from "../../src/services/storage";
@@ -64,7 +64,7 @@ describe("log", () => {
       log("ingest.test", { workspaceId: "ws1", count: 3, status: "ok", documentId: undefined });
       expect(spy).toHaveBeenCalledTimes(1);
       const parsed: unknown = JSON.parse(String(spy.mock.calls[0]?.[0]));
-      expect(parsed).toEqual({ event: "ingest.test", workspaceId: "ws1", count: 3, status: "ok" });
+      expect(parsed).toEqual({ event: "ingest.test", workspaceHash: workspaceHash("ws1"), count: 3, status: "ok" });
     } finally {
       spy.mockRestore();
     }

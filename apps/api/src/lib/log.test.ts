@@ -47,6 +47,26 @@ describe("log", () => {
     });
   });
 
+  it("replaces a raw workspaceId with its workspaceHash and keeps the raw id out of the line", () => {
+    const raw = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    log("ingest.status", { workspaceId: raw, status: "ready" });
+    const line = String(out.mock.calls[0]?.[0]);
+    expect(JSON.parse(line)).toEqual({
+      event: "ingest.status",
+      workspaceHash: workspaceHash(raw),
+      status: "ready",
+    });
+    expect(line).not.toContain(raw);
+  });
+
+  it("hashes workspaceId when both workspaceId and workspaceHash are given", () => {
+    const raw = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    log("ingest.status", { workspaceId: raw, workspaceHash: "deadbeef" });
+    const parsed = JSON.parse(String(out.mock.calls[0]?.[0])) as Record<string, unknown>;
+    expect(parsed.workspaceHash).toBe(workspaceHash(raw));
+    expect(parsed).not.toHaveProperty("workspaceId");
+  });
+
   it("throws on a field that is not allow-listed, names the key and not the value", () => {
     const secret = "SENTINEL_VALUE_abc123";
     let thrown: unknown;
