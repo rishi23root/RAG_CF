@@ -276,6 +276,7 @@ test("no more than 20 documents can be picked, and suggestions fill the box", as
     versionNo: 1,
     sizeBytes: 10,
     pageCount: null,
+    hasActiveVersion: true,
     createdAt: 1,
     updatedAt: 1,
   }));
