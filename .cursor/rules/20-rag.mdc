@@ -1,5 +1,5 @@
 ---
-description: DocChat RAG package rules: pure TypeScript, grounded answers, the verifier, thresholds, Workers limits, tests. CLAUDE.md is the source.
+description: DocChat RAG package rules: pure TypeScript, grounded answers, the verifier, thresholds, tests. CLAUDE.md is the source.
 globs: packages/rag/**
 alwaysApply: false
 ---
@@ -22,12 +22,6 @@ Source: `CLAUDE.md`. If this file and `CLAUDE.md` differ, `CLAUDE.md` wins.
 ## Thresholds and models
 - Read thresholds and model ids from env vars: `T_REFUSE`, `T_ANSWER`, `RERANK_MIN`, `LLM_MODEL`, `EMBED_MODEL`, `RERANK_MODEL`.
 - Never hardcode them in logic.
-
-## Workers runtime limits
-- No Node-only native modules: no canvas, no sharp, no fs.
-- At most 25 PDF pages per Workflow step.
-- Each step result stays under 1 MiB.
-- Put large intermediates in R2 under the version's `tmp/` prefix.
 
 ## Tests
 - Each change adds or updates tests that prove its acceptance criteria.

@@ -1,5 +1,5 @@
 ---
-description: DocChat project rules: stack, layout, commands, product and infrastructure rules, conventions. CLAUDE.md is the source.
+description: DocChat project rules: stack, layout, commands, product and infrastructure rules, Workers limits, conventions. CLAUDE.md is the source.
 globs:
 alwaysApply: true
 ---
@@ -17,7 +17,7 @@ alwaysApply: true
 
 ## Commands
 - `pnpm i`, `pnpm dev`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`, `pnpm eval`.
-- `pnpm run provision` comes before `pnpm run deploy`. Use `pnpm run deploy`, because bare deploy is a pnpm built-in.
+- `pnpm run provision`, then `pnpm run deploy` (`run` is needed because pnpm has its own deploy command). The steps are in `scripts/deploy.ts`.
 - Database: `pnpm db:migrate:local` and `pnpm db:migrate:remote`. Add new migration files only. Never edit an applied migration.
 
 ## Infrastructure rules
@@ -34,6 +34,14 @@ alwaysApply: true
 - Never log document text, chunks, prompts, questions, answers, filenames or imported URLs.
 - Answers must be grounded and cited. Weak evidence means refusal.
 - Delete means gone. Removing a document removes its files, vectors, chunks, insights and versions, and redacts the answers that cited it.
+- Do not loosen thresholds or the verifier to make a test pass. Report the failure instead.
+- Validate every body, query and header with zod. Check file types by magic bytes. Sanitise FTS queries. Fetch URL imports only through the SSRF-safe fetch.
+
+## Workers runtime limits
+- No Node-only native modules: no canvas, no sharp, no fs.
+- At most 25 PDF pages per Workflow step.
+- Each step result stays under 1 MiB.
+- Put large intermediates in R2 under the version's `tmp/` prefix.
 
 ## Conventions
 - TypeScript strict, ESM, no `any`. Use `unknown` with zod.
