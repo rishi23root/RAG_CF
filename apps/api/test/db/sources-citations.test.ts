@@ -264,4 +264,28 @@ describe("citations of web pages carry the URL and the heading (FR-62)", { timeo
     expect(everything).not.toContain(PAGE_URL);
     expect(everything).not.toContain(PAGE_HEADING);
   });
+
+  it("(e) a stored address that CitationSchema refuses gives the citation neither field, and the event still parses", async () => {
+    const user = await newUser();
+    const documentId = await importPage(user, PAGE_URL, PAGE_HTML);
+    // An address past the 2048-character limit, written straight into D1 as a corrupt value would be.
+    const tooLong = `https://docs.example.com/${"a".repeat(2100)}`;
+    await env.DB.prepare("UPDATE documents SET external_id = ? WHERE id = ?").bind(tooLong, documentId).run();
+
+    const conversationId = await chat.newConversation(user);
+    const answer = await chat.ask(user, conversationId, QUESTION);
+    expect(answer.status).toBe("answered");
+    // The whole citations event must parse, or the web client drops every citation in it.
+    expect(() => CitationSchema.array().parse(answer.citations)).not.toThrow();
+    const cited = citationFor(answer.citations, documentId);
+    expect(cited).toBeDefined();
+    expect(cited).not.toHaveProperty("url");
+    expect(cited).not.toHaveProperty("headingPath");
+
+    const [assistant] = await storedAssistant(user, conversationId);
+    const stored = citationFor(assistant?.citations ?? [], documentId);
+    expect(stored).toBeDefined();
+    expect(stored).not.toHaveProperty("url");
+    expect(stored).not.toHaveProperty("headingPath");
+  });
 });

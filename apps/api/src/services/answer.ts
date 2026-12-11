@@ -1,7 +1,7 @@
 // Answers one question from the user's documents and reports progress as chat events (SRS 6.8, FR-33..42).
 // Nothing reaches the client that did not pass the evidence gate and the verifier.
 
-import type { ChatEvent, Citation } from "@docchat/shared";
+import { CitationSchema, type ChatEvent, type Citation } from "@docchat/shared";
 import {
   buildAnswerMessages,
   buildRewriteMessages,
@@ -111,7 +111,8 @@ function citationOf(passage: Passage, n: number): Citation {
     snippet: snippetOf(chunk.text),
     source: chunk.kind === "ocr" ? "ocr" : "text",
     // A web page's citation names the page and the section it sits under (FR-62). Uploads get neither field.
-    ...(meta.url
+    // A stored address the schema refuses is left out: the chat route rejects a whole citations event otherwise.
+    ...(meta.url && CitationSchema.shape.url.safeParse(meta.url).success
       ? {
           url: meta.url,
           ...(chunk.headingPath ? { headingPath: headingPathOf(chunk.headingPath) } : {}),
