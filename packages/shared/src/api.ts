@@ -125,17 +125,21 @@ export const VERSION_STATUSES = [
 ] as const;
 export type VersionStatus = (typeof VERSION_STATUSES)[number];
 
+export const DOCUMENT_SOURCES = ["upload", "url", "crawl", "gdrive", "notion", "s3"] as const;
+
 export const DocumentSummarySchema = z.object({
   id: z.string(),
   title: z.string(),
   filename: z.string(),
   mime: z.string(),
-  source: z.enum(["upload", "url", "crawl", "gdrive", "notion", "s3"]),
+  source: z.enum(DOCUMENT_SOURCES),
   status: z.enum(VERSION_STATUSES),
   progress: z.number(),
   versionNo: z.number().int().positive(),
   sizeBytes: z.number(),
   pageCount: z.number().nullable(),
+  /** True when the document has an activated version, so it can be asked about and re-indexed. */
+  hasActiveVersion: z.boolean(),
   createdAt: z.number(),
   updatedAt: z.number(),
 });
@@ -143,6 +147,18 @@ export type DocumentSummary = z.infer<typeof DocumentSummarySchema>;
 
 export const DocumentListResponseSchema = z.object({ items: z.array(DocumentSummarySchema) });
 export type DocumentListResponse = z.infer<typeof DocumentListResponseSchema>;
+
+export const DOCUMENT_STATUS_FILTERS = ["ready", "processing", "failed"] as const;
+export const DOCUMENT_SORTS = ["updated", "name", "size"] as const;
+
+/** Query of GET /api/documents. An unset `q`, `status` or `source` does not filter. */
+export const ListDocumentsQuerySchema = z.object({
+  q: z.string().trim().max(200).optional(),
+  status: z.enum(DOCUMENT_STATUS_FILTERS).optional(),
+  source: z.enum(DOCUMENT_SOURCES).optional(),
+  sort: z.enum(DOCUMENT_SORTS).default("updated"),
+});
+export type ListDocumentsQuery = z.input<typeof ListDocumentsQuerySchema>;
 
 export const InsightOutlineItemSchema = z.object({ title: z.string(), page: z.number().nullable() });
 export const InsightKeyFactSchema = z.object({

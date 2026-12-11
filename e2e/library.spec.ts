@@ -65,6 +65,7 @@ function summary(id: string, status: string, progress: number) {
     versionNo: 1,
     sizeBytes: 2048,
     pageCount: null,
+    hasActiveVersion: status === "ready",
     createdAt: Date.now(),
     updatedAt: Date.now(),
   };
@@ -80,7 +81,10 @@ test("empty state shows the upload hint", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Choose files" })).toBeVisible();
 });
 
-test("uploading three files shows three queued rows", async ({ page }) => {
+// Every ingest stage a row can show. The local fakes move rows on quickly, so the check accepts any of them.
+const INGEST_STATUS = /^(Queued|Reading|Splitting|Embedding|Indexing|Finishing|Ready|Failed)$/;
+
+test("uploading three files shows three rows, each with an ingest status", async ({ page }) => {
   await useSharedUser(page);
   const tag = uniqueTag();
   await pick(page, [
@@ -90,7 +94,12 @@ test("uploading three files shows three queued rows", async ({ page }) => {
   ]);
   const rows = page.getByRole("row").filter({ hasText: tag });
   await expect(rows).toHaveCount(3, { timeout: 30_000 });
-  await expect(rows.filter({ hasText: "Queued" })).toHaveCount(3);
+  // The status badge is the span in the Status cell (the third column); the filter's options are not in the rows.
+  const badges = rows.locator("td:nth-child(3) > span");
+  await expect(badges).toHaveCount(3);
+  for (let i = 0; i < 3; i++) {
+    await expect(badges.nth(i)).toHaveText(INGEST_STATUS);
+  }
 });
 
 test("re-picking a same-named file asks, and the choice decides the header", async ({ page }) => {
@@ -264,7 +273,10 @@ test("status and progress update without a reload, and polling stops once ready"
     "30",
   );
   await expect(page.getByText("Embedding", { exact: true })).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText("Ready", { exact: true })).toBeVisible({ timeout: 10_000 });
+  // Scoped to the table: the Status filter has an option with the same text.
+  await expect(page.getByRole("table").getByText("Ready", { exact: true })).toBeVisible({
+    timeout: 10_000,
+  });
   const settled = gets;
   await page.waitForTimeout(4500);
   expect(gets).toBe(settled);

@@ -102,7 +102,7 @@ test("replacing a document moves the header and every answer to the new version"
       mimeType: "text/html",
       buffer: Buffer.from(HTML),
     });
-    const status = page.getByRole("status");
+    const status = page.getByRole("status", { name: "Version status" });
     const processing = /Processing v5… \d+% Still answering from v4\./;
     await expect(status).toContainText(processing, { timeout: 60_000 });
     await ask(QUESTION, 4, 2);
