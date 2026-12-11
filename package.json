@@ -14,6 +14,7 @@
     "deploy": "tsx scripts/deploy.ts",
     "provision": "tsx scripts/provision.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
+    "smoke": "tsx scripts/smoke.ts",
     "db:migrate:local": "wrangler d1 migrations apply DB --local -c wrangler.jsonc",
     "db:migrate:remote": "tsx scripts/require-cloudflare-env.ts && wrangler d1 migrations apply DB --remote -c wrangler.jsonc",
     "smoke:ai": "tsx scripts/require-cloudflare-env.ts && pnpm preview",

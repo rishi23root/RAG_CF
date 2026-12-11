@@ -20,6 +20,11 @@ const UNSET_KEYS = [
 ];
 const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
+/** True when a TURNSTILE_SITE_KEY value means no real widget is configured yet. */
+export function isUnsetSiteKey(key: string): boolean {
+  return UNSET_KEYS.includes(key);
+}
+
 const configSchema = z.object({
   vars: z.object({ TURNSTILE_SITE_KEY: z.string(), APP_URL: z.string().optional() }),
   routes: z
@@ -49,6 +54,8 @@ type Deps = {
   run: Runner;
   writeConfig: (text: string) => void;
   log: (message: string) => void;
+  // The public origin to create the widget for; defaults to APP_URL in the config.
+  appUrl?: string;
 };
 
 export async function provisionTurnstile(deps: Deps): Promise<Row | null> {
@@ -57,11 +64,11 @@ export async function provisionTurnstile(deps: Deps): Promise<Row | null> {
   if (parsed.error) throw new Error("wrangler.jsonc could not be parsed");
   const config = configSchema.parse(parsed.config);
   const resource = "turnstile widget";
-  if (!UNSET_KEYS.includes(config.vars.TURNSTILE_SITE_KEY)) {
+  if (!isUnsetSiteKey(config.vars.TURNSTILE_SITE_KEY)) {
     return { resource, status: "exists" };
   }
 
-  const hostname = publicHostname(config);
+  const hostname = publicHostname(config, deps.appUrl);
   if (!hostname) {
     log(
       "No public hostname is configured, so no Turnstile widget was created. Local dev uses " +
@@ -89,11 +96,15 @@ export async function provisionTurnstile(deps: Deps): Promise<Row | null> {
   return { resource, status: found ? "exists" : "created" };
 }
 
-function publicHostname({ routes, vars }: z.infer<typeof configSchema>): string | undefined {
+function publicHostname(
+  { routes, vars }: z.infer<typeof configSchema>,
+  appUrl: string | undefined,
+): string | undefined {
   const route = routes?.find((r) => typeof r !== "string" && r.custom_domain === true);
   let hostname = typeof route === "object" ? route.pattern : undefined;
-  if (!hostname && vars.APP_URL && URL.canParse(vars.APP_URL)) {
-    hostname = new URL(vars.APP_URL).hostname;
+  const origin = appUrl || vars.APP_URL;
+  if (!hostname && origin && URL.canParse(origin)) {
+    hostname = new URL(origin).hostname;
   }
   return hostname && !LOCAL_HOSTS.includes(hostname) ? hostname : undefined;
 }

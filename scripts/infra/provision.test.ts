@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { deploy } from "../deploy";
+import { deploy, snapshotFiles } from "../deploy";
 import { provision } from "../provision";
 import { missingCredentials } from "./credentials";
 import { run as realRun, type Runner } from "./run";
@@ -19,6 +21,7 @@ const configText = (siteKey = TEST_KEY, appUrl = "https://docchat.example.com") 
     "APP_URL": "${appUrl}", // trailing comment
     "TURNSTILE_SITE_KEY": "${siteKey}" // public Turnstile key
   },
+  "secrets": { "required": ["BETTER_AUTH_SECRET", "TURNSTILE_SECRET_KEY"] },
 }
 `;
 
@@ -397,62 +400,156 @@ describe("runner", () => {
 });
 
 describe("deploy", () => {
-  const DEPLOY_ENV = { ...ENV, APP_URL: "https://docchat.example.com" };
-  const DEPLOY_VAR = w("deploy --var APP_URL:https://docchat.example.com");
+  const ORIGIN = "https://docchat.example.com";
+  const SEED_PASSWORD = "sentinel-demo-password";
+  const DEMO = { DEMO_SEED_EMAIL: "seed@example.com", DEMO_SEED_PASSWORD: SEED_PASSWORD };
+  const DEPLOY_ENV = { ...ENV, ...DEMO, APP_URL: ORIGIN };
+  const REQUIRED = ["BETTER_AUTH_SECRET", "TURNSTILE_SECRET_KEY"];
+  const DEPLOY_VAR = w(`deploy --var APP_URL:${ORIGIN}`);
+  const MIGRATE = w("d1 migrations apply DB --remote");
+  const BUILD = "pnpm run build";
+  const LS_FILES = "git ls-files -z --cached --others --exclude-standard";
+  const LISTED = ["apps/web/src/index.ts", "README.md", "deleted-but-tracked.txt"];
+  const SCAN_DIR = "/tmp/docchat-fake-scan";
+  const GITLEAKS = `gitleaks dir ${SCAN_DIR} --redact --no-banner`;
+  const SEED = `pnpm exec tsx scripts/seed-demo.ts --url ${ORIGIN}`;
+  const SMOKE = `pnpm exec tsx scripts/smoke.ts --url ${ORIGIN}`;
+  const PACKAGE = JSON.stringify({ packageManager: "pnpm@12.21.0" });
+  const PREFLIGHT = [
+    "pnpm --version",
+    w("whoami --json"),
+    "pnpm run check:config",
+    LS_FILES,
+    GITLEAKS,
+  ];
+  const VECTORIZE_READS = [list, ...INDEXES.map(listMetadata)];
   const APP_URL_MESSAGE = "Set APP_URL to the public https URL of the deployment";
   const FAKES_MESSAGE = "DOCCHAT_LOCAL_FAKES must not be set in wrangler.jsonc";
 
-  async function runDeploy(
-    databases: string[],
-    env: Record<string, string | undefined> = DEPLOY_ENV,
-    config = configText(),
-  ) {
+  type DeployOptions = {
+    databases?: string[];
+    secrets?: string[] | "fail";
+    loggedIn?: boolean;
+    gitleaks?: Error;
+    nodeVersion?: string;
+    pnpmVersion?: string;
+    fail?: string;
+    env?: Record<string, string | undefined>;
+    config?: string;
+    turnstile?: ReturnType<typeof fakeTurnstile>;
+  };
+
+  async function runDeploy({
+    databases = ["docchat"],
+    secrets = REQUIRED,
+    loggedIn = true,
+    gitleaks,
+    nodeVersion = "22.11.0",
+    pnpmVersion = "12.21.0",
+    fail,
+    env = DEPLOY_ENV,
+    config = configText("0xREAL"),
+    turnstile = fakeTurnstile(),
+  }: DeployOptions = {}) {
+    const cloudflare = fakeCloudflare();
+    cloudflare.seed();
     const calls: string[] = [];
     const logs: string[] = [];
-    const runner: Runner = async (command, args) => {
-      calls.push([command, ...args].join(" "));
-      return args.includes("list") ? JSON.stringify(databases.map((name) => ({ name }))) : "";
+    const writes: string[] = [];
+    const snapshots: { files: string[]; dir: string; removed: boolean }[] = [];
+    const runner: Runner = async (command, args, options) => {
+      const line = [command, ...args].join(" ");
+      calls.push(line);
+      if (fail && line.includes(fail)) throw new Error(`Command failed: ${line}`);
+      if (command === "git") return LISTED.map((file) => `${file}\0`).join("");
+      if (line.includes(" vectorize ")) return cloudflare.runner(command, args, options);
+      if (command === "gitleaks") {
+        if (gitleaks) throw gitleaks;
+        return "";
+      }
+      if (line === "pnpm --version") return `${pnpmVersion}\n`;
+      if (line.includes(" whoami ")) {
+        if (!loggedIn) throw new Error("Command failed: not logged in");
+        return "{}";
+      }
+      if (line.includes(" d1 list ")) {
+        return JSON.stringify(databases.map((name) => ({ name })));
+      }
+      if (line.includes(" secret list ")) {
+        if (secrets === "fail") {
+          throw new Error(
+            "Command failed (exit 10): pnpm exec wrangler secret list\nAuthentication error",
+          );
+        }
+        return JSON.stringify(secrets.map((name) => ({ name })));
+      }
+      return "";
     };
     const code = await deploy({
       env,
       run: runner,
+      fetch: turnstile.fetch,
+      sleep: async () => undefined,
       readConfig: () => config,
+      writeConfig: (text) => void writes.push(text),
+      readPackage: () => PACKAGE,
+      snapshot: async (files) => {
+        const record = { files, dir: SCAN_DIR, removed: false };
+        snapshots.push(record);
+        return {
+          dir: SCAN_DIR,
+          remove: async () => {
+            record.removed = true;
+          },
+        };
+      },
       log: (message) => void logs.push(message),
+      versions: { node: nodeVersion },
     });
-    expect([...calls, ...logs].join("\n")).not.toContain(TOKEN);
-    return { code, calls, output: logs.join("\n") };
+    const output = logs.join("\n");
+    const everything = [output, ...calls].join("\n");
+    expect(everything).not.toContain(TOKEN);
+    expect(everything).not.toContain(SEED_PASSWORD);
+    return { code, calls, output, writes, turnstile, snapshots };
   }
 
-  it("migrates before deploying when the database exists", async () => {
-    const result = await runDeploy(["docchat"]);
+  it("migrates before deploying when the database exists, then seeds and smoke-tests", async () => {
+    const result = await runDeploy({ databases: ["docchat"] });
     expect(result.code).toBe(0);
     expect(result.calls).toEqual([
-      "pnpm build",
+      ...PREFLIGHT,
+      ...VECTORIZE_READS,
+      BUILD,
       w("d1 list --json"),
-      w("d1 migrations apply DB --remote"),
+      w("secret list --format json"),
+      MIGRATE,
       DEPLOY_VAR,
+      SEED,
+      SMOKE,
     ]);
+    expect(result.output).toBe(`Deployed ${ORIGIN}`);
+    // Only the git-visible files are scanned, from a copy that is removed afterwards.
+    expect(result.snapshots).toEqual([{ files: LISTED, dir: SCAN_DIR, removed: true }]);
   });
 
   it("deploys first when the database does not exist yet", async () => {
-    const result = await runDeploy(["unrelated"]);
+    const result = await runDeploy({ databases: ["unrelated"] });
+    expect(result.code).toBe(0);
     expect(result.calls).toEqual([
-      "pnpm build",
+      ...PREFLIGHT,
+      ...VECTORIZE_READS,
+      BUILD,
       w("d1 list --json"),
+      w("secret list --format json"),
       DEPLOY_VAR,
-      w("d1 migrations apply DB --remote"),
+      MIGRATE,
+      SEED,
+      SMOKE,
     ]);
   });
 
-  it("does nothing without credentials", async () => {
-    const result = await runDeploy([], {});
-    expect(result.code).toBe(1);
-    expect(result.output).toContain("CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID");
-    expect(result.calls).toEqual([]);
-  });
-
   it("refuses to deploy without APP_URL", async () => {
-    const result = await runDeploy(["docchat"], ENV);
+    const result = await runDeploy({ env: { ...DEPLOY_ENV, APP_URL: undefined } });
     expect(result.code).toBe(1);
     expect(result.output).toContain(APP_URL_MESSAGE);
     expect(result.calls).toEqual([]);
@@ -462,54 +559,203 @@ describe("deploy", () => {
     "",
     "not a url",
     "http://docchat.example.com",
+    "https://localhost",
+    "https://localhost.",
     "https://localhost:8787",
     "https://app.localhost",
+    "https://docchat.example.com.",
+    "https://192.168.1.1",
+    "https://10.0.0.5",
     "https://127.0.0.1",
     "https://127.0.0.2",
     "https://0.0.0.0",
     "https://[::1]",
+    "https://8.8.8.8",
+    "https://app.local",
+    "https://db.internal",
+    "https://printer.home.arpa",
+    "https://intranet",
+    "https://router.lan",
+    "https://nas.home",
+    "https://app.corp",
+    "https://x.test",
+    "https://x.example",
+    "https://a.intranet",
+    "https://a.private",
+    "https://printer.localdomain",
+    "https://a.invalid",
+    "https://a.in-addr.arpa",
+    "https://user@docchat.example.com",
+    "https://docchat.example.com/chat",
   ])("refuses a non-public APP_URL (%j) before running anything", async (appUrl) => {
-    const result = await runDeploy(["docchat"], { ...DEPLOY_ENV, APP_URL: appUrl });
+    const result = await runDeploy({ env: { ...DEPLOY_ENV, APP_URL: appUrl } });
     expect(result.code).toBe(1);
     expect(result.output).toContain(APP_URL_MESSAGE);
     expect(result.calls).toEqual([]);
   });
 
-  it("deploys with the normalised origin of an APP_URL with a trailing slash", async () => {
-    const result = await runDeploy(["docchat"], {
-      ...DEPLOY_ENV,
-      APP_URL: "https://docchat.example.com/",
-    });
+  it("accepts a public name whose last label is not a private suffix", async () => {
+    const result = await runDeploy({ env: { ...DEPLOY_ENV, APP_URL: ORIGIN } });
+    expect(result.code).toBe(0);
+  });
+
+  it("deploys with the origin of an APP_URL with a trailing slash", async () => {
+    const result = await runDeploy({ env: { ...DEPLOY_ENV, APP_URL: `${ORIGIN}/` } });
     expect(result.code).toBe(0);
     expect(result.calls).toContain(DEPLOY_VAR);
   });
 
+  it("refuses to deploy without the demo seed password, naming only the variable", async () => {
+    const result = await runDeploy({ env: { ...DEPLOY_ENV, DEMO_SEED_PASSWORD: undefined } });
+    expect(result.code).toBe(1);
+    expect(result.output).toBe("Missing environment variable(s): DEMO_SEED_PASSWORD");
+    expect(result.calls).toEqual([]);
+  });
+
   it("refuses DOCCHAT_LOCAL_FAKES in the top-level vars", async () => {
-    const config = configText().replace(
+    const config = configText("0xREAL").replace(
       '"vars": {',
       '"vars": {\n    "DOCCHAT_LOCAL_FAKES": "1",',
     );
-    const result = await runDeploy(["docchat"], DEPLOY_ENV, config);
+    const result = await runDeploy({ config });
     expect(result.code).toBe(1);
     expect(result.output).toContain(FAKES_MESSAGE);
     expect(result.calls).toEqual([]);
   });
 
   it("refuses DOCCHAT_LOCAL_FAKES in an environment's vars, whatever its value", async () => {
-    const config = configText().replace(
+    const config = configText("0xREAL").replace(
       '"name"',
       '"env": { "dev": { "vars": { "DOCCHAT_LOCAL_FAKES": "0" } } },\n  "name"',
     );
-    const result = await runDeploy(["docchat"], DEPLOY_ENV, config);
+    const result = await runDeploy({ config });
     expect(result.code).toBe(1);
     expect(result.output).toContain(FAKES_MESSAGE);
     expect(result.calls).toEqual([]);
   });
 
+  it("refuses DOCCHAT_LOCAL_FAKES set as a Worker secret, and deploys nothing", async () => {
+    const result = await runDeploy({ secrets: [...REQUIRED, "DOCCHAT_LOCAL_FAKES"] });
+    expect(result.code).toBe(1);
+    expect(result.output).toContain(
+      "DOCCHAT_LOCAL_FAKES is set as a Worker secret; remove it with `pnpm exec wrangler secret delete DOCCHAT_LOCAL_FAKES -c wrangler.jsonc`",
+    );
+    expect(result.calls).not.toContain(DEPLOY_VAR);
+    expect(result.calls).not.toContain(MIGRATE);
+  });
+
   it("refuses a wrangler.jsonc that does not parse", async () => {
-    const result = await runDeploy(["docchat"], DEPLOY_ENV, '{ "name" "docchat" }');
+    const result = await runDeploy({ config: '{ "name" "docchat" }' });
     expect(result.code).toBe(1);
     expect(result.output).toContain("wrangler.jsonc could not be parsed");
     expect(result.calls).toEqual([]);
+  });
+
+  it("refuses Node older than 22", async () => {
+    const result = await runDeploy({ nodeVersion: "20.18.0" });
+    expect(result.code).toBe(1);
+    expect(result.output).toBe("Node 22 or newer is required (found 20.18.0)");
+    expect(result.calls).toEqual([]);
+  });
+
+  it("refuses a pnpm major other than the one in packageManager", async () => {
+    const result = await runDeploy({ pnpmVersion: "11.0.0" });
+    expect(result.code).toBe(1);
+    expect(result.output).toBe("pnpm 12 is required (found 11.0.0)");
+    expect(result.calls).toEqual(["pnpm --version"]);
+  });
+
+  it("asks for a login when whoami fails, and deploys nothing", async () => {
+    const result = await runDeploy({ loggedIn: false });
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("Not logged in to Cloudflare. Run `pnpm exec wrangler login`");
+    expect(result.calls).toEqual(["pnpm --version", w("whoami --json")]);
+  });
+
+  it("says gitleaks must be installed when it is not on PATH", async () => {
+    const missing = Object.assign(new Error("spawn gitleaks ENOENT"), { code: "ENOENT" });
+    const result = await runDeploy({ gitleaks: missing });
+    expect(result.code).toBe(1);
+    expect(result.output).toBe(
+      "gitleaks is not on PATH. Install gitleaks 8.30.1 (https://github.com/gitleaks/gitleaks), then deploy again.",
+    );
+    expect(result.calls.at(-1)).toBe(GITLEAKS);
+    expect(result.snapshots.map((snapshot) => snapshot.removed)).toEqual([true]);
+  });
+
+  it("stops when gitleaks finds secrets", async () => {
+    const result = await runDeploy({ gitleaks: new Error("Command failed (exit 1)") });
+    expect(result.code).toBe(1);
+    expect(result.output).toBe(
+      "gitleaks found possible secrets in the working tree; fix them before deploying.",
+    );
+    expect(result.calls.at(-1)).toBe(GITLEAKS);
+    expect(result.snapshots.map((snapshot) => snapshot.removed)).toEqual([true]);
+    expect(result.calls).not.toContain(DEPLOY_VAR);
+  });
+
+  it("copies only the listed files that exist, into a directory that is then removed", async () => {
+    const snapshot = await snapshotFiles(["package.json", "no-such-file-here.txt"]);
+    try {
+      expect(existsSync(join(snapshot.dir, "package.json"))).toBe(true);
+      expect(existsSync(join(snapshot.dir, "no-such-file-here.txt"))).toBe(false);
+    } finally {
+      await snapshot.remove();
+    }
+    expect(existsSync(snapshot.dir)).toBe(false);
+  });
+
+  it("prints the exact put command for a missing secret and deploys nothing", async () => {
+    const result = await runDeploy({ secrets: ["BETTER_AUTH_SECRET"] });
+    expect(result.code).toBe(1);
+    expect(result.output.split("\n")).toContain(
+      "pnpm exec wrangler secret put TURNSTILE_SECRET_KEY -c wrangler.jsonc",
+    );
+    expect(result.output.split("\n")).not.toContain(
+      "pnpm exec wrangler secret put BETTER_AUTH_SECRET -c wrangler.jsonc",
+    );
+    expect(result.calls).not.toContain(DEPLOY_VAR);
+    expect(result.calls).not.toContain(MIGRATE);
+  });
+
+  it("stops when the secret list fails, rather than treating it as an empty Worker", async () => {
+    const result = await runDeploy({ secrets: "fail" });
+    expect(result.code).toBe(1);
+    expect(result.output).toBe(
+      "Could not list the Worker's secrets (Command failed (exit 10): pnpm exec wrangler secret list). " +
+        "Store BETTER_AUTH_SECRET first with `pnpm exec wrangler secret put BETTER_AUTH_SECRET -c wrangler.jsonc` " +
+        "(this also creates the Worker), then deploy again.",
+    );
+    expect(result.calls).not.toContain(DEPLOY_VAR);
+    expect(result.calls).not.toContain(MIGRATE);
+  });
+
+  it("refuses to provision the test key without a Cloudflare token, and builds nothing", async () => {
+    const result = await runDeploy({
+      env: { APP_URL: ORIGIN, ...DEMO },
+      config: configText(),
+    });
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("the public test key must not be deployed");
+    expect(result.calls).not.toContain(BUILD);
+    expect(result.turnstile.requests).toEqual([]);
+  });
+
+  it("creates the Turnstile widget for the APP_URL hostname when a token is set", async () => {
+    const result = await runDeploy({ config: configText() });
+    expect(result.code).toBe(0);
+    expect(result.turnstile.requests.at(-1)).toMatchObject({
+      method: "POST",
+      body: { domains: ["docchat.example.com"] },
+    });
+    expect(result.writes).toEqual([configText("0xNEW")]);
+  });
+
+  it("stops at a failing smoke test", async () => {
+    const result = await runDeploy({ fail: "smoke.ts" });
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("Command failed");
+    expect(result.calls.at(-1)).toBe(SMOKE);
+    expect(result.output).not.toContain(`Deployed ${ORIGIN}`);
   });
 });

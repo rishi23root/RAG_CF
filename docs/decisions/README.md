@@ -36,3 +36,4 @@ ADR-001 to ADR-008 were written after the fact, from SRS 9.1 and the code. Some 
 | [ADR-025-golden-set-evaluation.md](ADR-025-golden-set-evaluation.md) | Golden-set evaluation runs over HTTP | Proposed |
 | [ADR-026-privacy-hardening.md](ADR-026-privacy-hardening.md) | Privacy hardening | Accepted |
 | [ADR-028-ci-and-remote-suites.md](ADR-028-ci-and-remote-suites.md) | CI, the gitleaks hook and the remote suites | Accepted |
+| [ADR-030-deploy-seed-and-smoke.md](ADR-030-deploy-seed-and-smoke.md) | One-command deploy, demo seed and smoke test | Accepted |
