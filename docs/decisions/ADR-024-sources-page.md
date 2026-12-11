@@ -1,4 +1,4 @@
-# ADR-023: The sources page
+# ADR-024: The sources page
 
 **Status:** Accepted, 11 Dec 2026. T-24. SRS 3.7; FR-60, FR-69, NFR-50.
 
