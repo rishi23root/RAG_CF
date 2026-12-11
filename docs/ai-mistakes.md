@@ -49,3 +49,9 @@ Places where an AI suggestion was wrong: what it suggested, how it was caught, t
 - **Suggested:** the eval's two-account probe turned a failed request into "no citations" and counted only the leaks it saw, so it could report 0 leaked without having probed.
 - **Caught:** review of the diff before the PR.
 - **Fix:** `countLeaks` reports "not run" unless every check answers as expected, and a seen leak always counts (`eval/isolation.ts`).
+
+## 11 Dec 2026: a length bug that the schema did not have (#95)
+
+- **Suggested:** a review note, and then the plan built on it, said `CitationSchema.snippet`'s `max(300)` counts UTF-16 units, so a 300-code-point snippet with emoji would fail it. The first fix cut by units instead.
+- **Caught:** the new test. The old cut gave a 599-unit snippet and the answer stream had no error. The installed zod (4.6.7) counts a string's maximum length in code points.
+- **Fix:** keep the code-point cut, and keep the test, which fails if an over-long snippet is ever sent.
