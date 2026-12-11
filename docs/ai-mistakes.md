@@ -43,3 +43,9 @@ Places where an AI suggestion was wrong: what it suggested, how it was caught, t
 - **Suggested:** `codeOf` returned the error's message only when the message was exactly an error code.
 - **Caught:** the T-20 browser test. An encrypted PDF showed "could not be read" instead of the encrypted-file message. The Workflows engine log showed `NonRetryableError: ENCRYPTED_PDF`, so the message carried a prefix that the vitest engine does not add.
 - **Fix:** accept the code when the message is the code or ends with `: <code>`, and export `codeOf` with unit tests for the prefixed, bare and unrelated messages.
+
+## 11 Dec 2026: isolation probe that passed without probing (T-27)
+
+- **Suggested:** the eval's two-account probe turned a failed request into "no citations" and counted only the leaks it saw, so it could report 0 leaked without having probed.
+- **Caught:** review of the diff before the PR.
+- **Fix:** `countLeaks` reports "not run" unless every check answers as expected, and a seen leak always counts (`eval/isolation.ts`).
