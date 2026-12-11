@@ -33,7 +33,6 @@ const STEP = { retries: { limit: 3, delay: "5 seconds", backoff: "exponential" }
 
 const ERROR_CODES = ["ENCRYPTED_PDF", "TOO_MANY_PAGES", "NO_TEXT", "PARSE_ERROR", "EMBED_ERROR", "INDEX_TIMEOUT"] as const;
 type ErrorCode = (typeof ERROR_CODES)[number];
-const isErrorCode = (value: string): value is ErrorCode => (ERROR_CODES as readonly string[]).includes(value);
 
 type Stage = "load" | "parse" | "chunk" | "embed" | "insert" | "upsert" | "visibility" | "activate";
 /** The code for a failure that did not throw one: the stage it happened in decides it. */
@@ -120,8 +119,12 @@ function spreadSample(ids: string[], size: number): string[] {
   return [...picked].flatMap((index) => ids[index] ?? []);
 }
 
-function codeOf(error: unknown, stage: Stage): ErrorCode {
-  if (error instanceof Error && isErrorCode(error.message)) return error.message;
+export function codeOf(error: unknown, stage: Stage): ErrorCode {
+  if (error instanceof Error) {
+    // The Workflows engine prefixes a thrown error's message with its class ("NonRetryableError: NO_TEXT").
+    const code = ERROR_CODES.find((c) => error.message === c || error.message.endsWith(`: ${c}`));
+    if (code) return code;
+  }
   return STAGE_CODE[stage];
 }
 
@@ -199,9 +202,11 @@ export class IngestVersionWorkflow extends WorkflowEntrypoint<CloudflareEnv, Ing
         }
         log("ingest.status", { documentId, versionId, status: version.status, progress: version.progress });
         const r2Key = version.r2_key;
-        if (!r2Key || !(await getOriginal(r2Key))) throw new NonRetryableError("PARSE_ERROR");
+        const original = r2Key ? await getOriginal(r2Key) : null;
+        if (!r2Key || !original) throw new NonRetryableError("PARSE_ERROR");
         await setStage(ctx, documentId, versionId, "parsing", 5, { workflow_instance_id: event.instanceId });
-        return { skip: false, mime: document.mime, r2Key };
+        // The type this version was uploaded as. The document's own type is its first upload's.
+        return { skip: false, mime: original.customMetadata?.mime ?? document.mime, r2Key };
       });
       if (loaded.skip) return { status: "skipped" as const };
       const { mime, r2Key } = loaded;
@@ -374,7 +379,7 @@ export class IngestVersionWorkflow extends WorkflowEntrypoint<CloudflareEnv, Ing
         return { marked: true };
       });
       const activation = await step.do("activate", STEP, async (): Promise<{ activated: boolean }> => ({
-        activated: await activateVersion(ctx, documentId, versionId),
+        activated: await activateVersion(ctx, documentId, versionId, Date.now(), mime),
       }));
       if (!activation.activated) {
         await step.do("discard", STEP, async (): Promise<{ discarded: boolean }> => {

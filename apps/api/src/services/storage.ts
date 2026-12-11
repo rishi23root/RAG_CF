@@ -18,6 +18,17 @@ export async function putOriginal(key: string, bytes: Uint8Array, meta: { sha256
   await env.FILES.put(key, bytes, { customMetadata: meta, httpMetadata: { contentType: meta.mime } });
 }
 
+/** Copies an original to its own key, with its metadata. False when the source is missing. */
+export async function copyOriginal(fromKey: string, toKey: string): Promise<boolean> {
+  const object = await env.FILES.get(fromKey);
+  if (!object) return false;
+  await env.FILES.put(toKey, object.body, {
+    customMetadata: object.customMetadata,
+    httpMetadata: object.httpMetadata,
+  });
+  return true;
+}
+
 export function getOriginal(key: string): Promise<R2ObjectBody | null> {
   return env.FILES.get(key);
 }

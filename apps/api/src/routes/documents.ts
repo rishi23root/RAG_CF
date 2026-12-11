@@ -7,11 +7,14 @@ import {
   DocumentDetailSchema,
   DocumentListResponseSchema,
   LIMITS,
+  PROCESSING_STATUSES,
+  ReindexResponseSchema,
   UploadResponseSchema,
   type ChunkResponse,
   type DocumentDetail,
   type DocumentListResponse,
   type DocumentSummary,
+  type ReindexResponse,
   type UploadResponse,
 } from "@docchat/shared";
 import {
@@ -34,7 +37,7 @@ import { rateLimitUpload } from "../middleware/rate-limit";
 import { requireCtx, requireSession } from "../middleware/session";
 import { presentInsights } from "../services/insights";
 import { sniffMime } from "../services/sniff";
-import { deleteOriginal, getOriginal, originalKey, putOriginal } from "../services/storage";
+import { copyOriginal, deleteOriginal, getOriginal, originalKey, putOriginal } from "../services/storage";
 
 const FilenameSchema = z
   .string()
@@ -137,6 +140,58 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return Buffer.from(digest).toString("hex");
 }
 
+type VersionWrite = {
+  documentId: string;
+  versionId: string;
+  /** The version's own original, already stored under this key. */
+  key: string;
+  filename: string;
+  sha256: string;
+  size: number;
+  quota: { isNewDocument: boolean; size: number };
+  /** True when this call created the document, so a failure removes it again. */
+  createdDocument: boolean;
+  /** Runs first, inside the same cleanup: creates the document (upload) and returns the version number. */
+  prepare: () => Promise<number>;
+};
+
+/**
+ * Writes one version's row, starts its ingestion and records the workflow id and the latest number.
+ * Returns the version number. On failure it removes what this call wrote, including `key`.
+ */
+async function writeVersion(ctx: Ctx, write: VersionWrite): Promise<number> {
+  try {
+    const versionNo = await write.prepare();
+    const version = await createVersion(ctx, {
+      id: write.versionId,
+      document_id: write.documentId,
+      version_no: versionNo,
+      filename: write.filename,
+      r2_key: write.key,
+      sha256: write.sha256,
+      size_bytes: write.size,
+    });
+    if (!version) throw notFound();
+    // Checked again now that the rows exist: parallel uploads must not pass a limit together.
+    await assertWithinQuota(ctx, write.quota, true);
+    await startIngest({ workspaceId: ctx.workspaceId, documentId: write.documentId, versionId: write.versionId });
+    await updateVersion(ctx, write.versionId, { workflow_instance_id: write.versionId });
+    await updateDocument(ctx, write.documentId, { latest_version_no: versionNo });
+    return versionNo;
+  } catch (err) {
+    // Best effort: the original error is the one to report.
+    await Promise.allSettled([
+      deleteVersion(ctx, write.versionId),
+      write.createdDocument ? deleteDocument(ctx, write.documentId) : null,
+      deleteOriginal(write.key),
+    ]);
+    if (err instanceof Error && err.message.includes("document_versions.version_no")) {
+      throw new AppError("VERSION_CONFLICT", 409, "This document changed while you uploaded. Try again.");
+    }
+    throw err;
+  }
+}
+
 const upload: RequestHandler = async (req, res, next) => {
   try {
     const ctx = requireCtx(req);
@@ -173,46 +228,74 @@ const upload: RequestHandler = async (req, res, next) => {
     const documentId = replaced?.id ?? newId();
     const versionId = newId();
     const key = originalKey(ctx, documentId, versionId);
-    let versionNo = 1;
     await putOriginal(key, bytes, { sha256, mime });
-    try {
-      if (replaced) {
-        const [newest] = await listVersions(ctx, documentId);
-        versionNo = Math.max(replaced.latest_version_no, newest?.version_no ?? 0) + 1;
-      } else {
+    const versionNo = await writeVersion(ctx, {
+      documentId,
+      versionId,
+      key,
+      filename,
+      sha256,
+      size: bytes.length,
+      quota,
+      createdDocument: !replaced,
+      prepare: async () => {
+        if (replaced) {
+          const [newest] = await listVersions(ctx, documentId);
+          return Math.max(replaced.latest_version_no, newest?.version_no ?? 0) + 1;
+        }
         const source = await getOrCreateUploadsSource(ctx);
         const created = await createDocument(ctx, { id: documentId, source_id: source.id, title: filename, mime });
         if (!created) throw new Error("uploads source missing");
-      }
-      const version = await createVersion(ctx, {
-        id: versionId,
-        document_id: documentId,
-        version_no: versionNo,
-        filename,
-        r2_key: key,
-        sha256,
-        size_bytes: bytes.length,
-      });
-      if (!version) throw notFound();
-      // Checked again now that the rows exist: parallel uploads must not pass a limit together.
-      await assertWithinQuota(ctx, quota, true);
-      await startIngest({ workspaceId: ctx.workspaceId, documentId, versionId });
-      await updateVersion(ctx, versionId, { workflow_instance_id: versionId });
-      await updateDocument(ctx, documentId, { latest_version_no: versionNo });
-    } catch (err) {
-      // Best effort: the original error is the one to report.
-      await Promise.allSettled([
-        deleteVersion(ctx, versionId),
-        replaced ? null : deleteDocument(ctx, documentId),
-        deleteOriginal(key),
-      ]);
-      if (err instanceof Error && err.message.includes("document_versions.version_no")) {
-        throw new AppError("VERSION_CONFLICT", 409, "This document changed while you uploaded. Try again.");
-      }
-      throw err;
-    }
+        return 1;
+      },
+    });
 
     const body: UploadResponse = UploadResponseSchema.parse({ documentId, versionId, versionNo });
+    res.status(202).json(body);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/**
+ * Runs the active file again as a new version (FR-19). The new version gets its own copy of the original,
+ * because purging the old version deletes its object. No duplicate check: the same bytes are the point.
+ */
+const reindex: RequestHandler = async (req, res, next) => {
+  try {
+    const ctx = requireCtx(req);
+    const document = await getDocument(ctx, String(req.params.id));
+    if (document?.state !== "active") throw notFound();
+    const versions = await listVersions(ctx, document.id);
+    const newest = versions[0];
+    // A re-index now would be superseded by the pending upload, so wait for it to finish.
+    if (newest && (PROCESSING_STATUSES as readonly string[]).includes(newest.status)) {
+      throw new AppError("STILL_PROCESSING", 409, "This document is still processing. Try again when it finishes.");
+    }
+    const active = versions.find((v) => v.id === document.active_version_id);
+    if (!active?.r2_key) throw new AppError("NOT_READY", 409, "This document has no ready version to re-index.");
+
+    const quota = { isNewDocument: false, size: active.size_bytes };
+    await assertWithinQuota(ctx, quota, false);
+    const versionId = newId();
+    const key = originalKey(ctx, document.id, versionId);
+    if (!(await copyOriginal(active.r2_key, key))) {
+      throw new AppError("NOT_READY", 409, "This document has no ready version to re-index.");
+    }
+    await writeVersion(ctx, {
+      documentId: document.id,
+      versionId,
+      key,
+      filename: active.filename,
+      sha256: active.sha256,
+      size: active.size_bytes,
+      quota,
+      createdDocument: false,
+      // The same read as the checks above, so a concurrent upload ends in VERSION_CONFLICT.
+      prepare: async () => Math.max(document.latest_version_no, newest?.version_no ?? 0) + 1,
+    });
+
+    const body: ReindexResponse = ReindexResponseSchema.parse({ versionId });
     res.status(202).json(body);
   } catch (err) {
     next(err);
@@ -395,4 +478,5 @@ documentsRouter.get("/documents", requireSession, listDocumentsHandler);
 documentsRouter.get("/documents/:id", requireSession, getDocumentHandler);
 documentsRouter.get("/documents/:id/chunks/:chunkId", requireSession, getChunkHandler);
 documentsRouter.post("/documents", requireSession, rateLimitUpload, readBody, upload);
+documentsRouter.post("/documents/:id/reindex", requireSession, rateLimitUpload, reindex);
 documentsRouter.get("/documents/:id/file", requireSession, download);

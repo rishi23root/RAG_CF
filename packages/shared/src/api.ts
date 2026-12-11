@@ -105,6 +105,9 @@ export const UploadResponseSchema = z.object({
 });
 export type UploadResponse = z.infer<typeof UploadResponseSchema>;
 
+export const ReindexResponseSchema = z.object({ versionId: z.string() });
+export type ReindexResponse = z.infer<typeof ReindexResponseSchema>;
+
 export const PROCESSING_STATUSES = [
   "queued",
   "parsing",

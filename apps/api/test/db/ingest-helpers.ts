@@ -59,6 +59,12 @@ export function postUpload(user: User, bytes: Uint8Array, filename: string, repl
   return exports.default.fetch(new Request(BASE + "/api/documents", { method: "POST", headers, body: bytes }));
 }
 
+/** Re-indexes the document's active file through the real route. */
+export function postReindex(user: User, documentId: string): Promise<Response> {
+  const headers: Record<string, string> = { Origin: BASE, "CF-Connecting-IP": user.ip, Cookie: user.cookie };
+  return exports.default.fetch(new Request(`${BASE}/api/documents/${documentId}/reindex`, { method: "POST", headers }));
+}
+
 export interface Tracked {
   documentId: string;
   versionId: string;
@@ -74,8 +80,27 @@ export async function uploadTracked(
   user: User,
   bytes: Uint8Array,
   filename: string,
-  options: { replaceId?: string; noSleeps?: boolean; noRetryDelays?: boolean } = {},
+  options: TrackOptions = {},
 ): Promise<Tracked> {
+  const { body, instance } = await trackStart(options, () => postUpload(user, bytes, filename, options.replaceId));
+  const parsed: UploadResponse = UploadResponseSchema.parse(body);
+  return { documentId: parsed.documentId, versionId: parsed.versionId, instance };
+}
+
+/** Re-indexes a document through the real route and returns the new version's instance. */
+export async function reindexTracked(user: User, documentId: string, options: TrackOptions = {}): Promise<Tracked> {
+  const { body, instance } = await trackStart(options, () => postReindex(user, documentId));
+  const parsed = body as { versionId: string };
+  return { documentId, versionId: parsed.versionId, instance };
+}
+
+type TrackOptions = { replaceId?: string; noSleeps?: boolean; noRetryDelays?: boolean };
+
+/** Sends a start request, expects 202, and returns its body with the newest workflow instance. */
+async function trackStart(
+  options: TrackOptions,
+  start: () => Promise<Response>,
+): Promise<{ body: unknown; instance: WorkflowInstanceIntrospector }> {
   // One session per test: the plugin allows a single introspection session per workflow.
   session ??= await introspectWorkflow(env.INGEST_WF);
   const intro = session;
@@ -83,13 +108,13 @@ export async function uploadTracked(
     if (options.noSleeps) await m.disableSleeps();
     if (options.noRetryDelays) await m.disableRetryDelays();
   });
-  const res = await postUpload(user, bytes, filename, options.replaceId);
+  const res = await start();
   expect(res.status).toBe(202);
-  const body: UploadResponse = UploadResponseSchema.parse(await res.json());
+  const body: unknown = await res.json();
   const instances = await intro.get();
   const instance = instances.at(-1);
-  if (!instance) throw new Error("no workflow instance for the upload");
-  return { documentId: body.documentId, versionId: body.versionId, instance };
+  if (!instance) throw new Error("no workflow instance for the start request");
+  return { body, instance };
 }
 
 let session: WorkflowIntrospector | null = null;
@@ -204,7 +229,11 @@ export class FakeVectorStore implements VectorStore {
     return Math.min(1, matches.length);
   }
 
-  async query(): Promise<Array<{ id: string; score: number }>> {
+  async query(
+    _namespace: string,
+    _vector: number[],
+    _opts: { topK: number; versionIds?: string[] },
+  ): Promise<Array<{ id: string; score: number }>> {
     return [];
   }
 

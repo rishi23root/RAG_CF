@@ -31,3 +31,15 @@ Places where an AI suggestion was wrong: what it suggested, how it was caught, t
 - **Suggested:** the plan and first build checked every question the model returned, and saved `failed` without checking that the version was still active.
 - **Caught:** review, by probes: 300 candidates made 300 retrieval rounds, and an invalid reply for a replaced version left a `failed` row.
 - **Fix:** check at most 10 candidates, and run the active-version check before saving either outcome.
+
+## 11 Dec 2026: a replacement parsed with the first upload's type (T-12, found in T-20)
+
+- **Suggested:** the ingestion workflow chose the parser from `documents.mime`, which is the type of the document's first upload.
+- **Caught:** reading the workflow before building Replace. A TXT document replaced by a PDF would have indexed the raw PDF bytes as text and reported Ready.
+- **Fix:** parse with the type stored on the version's own original, and move `documents.mime` with the active pointer at activation (ADR-023).
+
+## 11 Dec 2026: error code matched the exact engine message (T-20)
+
+- **Suggested:** `codeOf` returned the error's message only when the message was exactly an error code.
+- **Caught:** the T-20 browser test. An encrypted PDF showed "could not be read" instead of the encrypted-file message. The Workflows engine log showed `NonRetryableError: ENCRYPTED_PDF`, so the message carried a prefix that the vitest engine does not add.
+- **Fix:** accept the code when the message is the code or ends with `: <code>`, and export `codeOf` with unit tests for the prefixed, bare and unrelated messages.

@@ -10,6 +10,7 @@ import * as sources from "../../src/db/repos/sources";
 import * as documents from "../../src/db/repos/documents";
 import * as chunks from "../../src/db/repos/chunks";
 import { activateVersion } from "../../src/db/repos/versions";
+import { codeOf } from "../../src/workflows/ingest";
 
 // Test storage is shared across tests and files, so every seed uses fresh ids and never assumes an empty table.
 
@@ -243,5 +244,23 @@ describe("createVectorizeStore", () => {
         metadata: { version_id: "v-1", document_id: "d-1", kind: "text", page_start: 0 },
       },
     ]);
+  });
+});
+
+describe("codeOf", () => {
+  it("keeps a bare error code", () => {
+    expect(codeOf(new Error("ENCRYPTED_PDF"), "parse")).toBe("ENCRYPTED_PDF");
+  });
+
+  // The Workflows engine prefixes the message of a thrown error with its class name.
+  it("keeps the code after the engine's class-name prefix", () => {
+    expect(codeOf(new Error("NonRetryableError: ENCRYPTED_PDF"), "parse")).toBe("ENCRYPTED_PDF");
+    expect(codeOf(new Error("NonRetryableError: NO_TEXT"), "parse")).toBe("NO_TEXT");
+  });
+
+  it("falls back to the stage's code for a message that is not a code", () => {
+    expect(codeOf(new Error("NonRetryableError: something unrelated"), "parse")).toBe("PARSE_ERROR");
+    expect(codeOf(new Error("ENCRYPTED_PDF is not the end of this"), "embed")).toBe("EMBED_ERROR");
+    expect(codeOf("ENCRYPTED_PDF", "parse")).toBe("PARSE_ERROR");
   });
 });

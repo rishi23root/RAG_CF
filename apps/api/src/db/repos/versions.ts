@@ -4,6 +4,7 @@ import { getDocument, listVersions } from "./documents";
 
 /**
  * FR-22: one D1 batch. Activates only while the document is 'active' and this version is its latest.
+ * `mime`, when given, becomes the document's type with the active pointer (the version's own type).
  * Returns true when, after the batch, the document's active version is this one.
  */
 export async function activateVersion(
@@ -11,14 +12,15 @@ export async function activateVersion(
   documentId: string,
   versionId: string,
   now = Date.now(),
+  mime?: string,
 ): Promise<boolean> {
   const statements = [
     // a) point the document at this version, only if it is active and this version is the latest
     db()
       .prepare(
-        "UPDATE documents SET active_version_id = ?1, updated_at = ?2 WHERE id = ?3 AND workspace_id = ?4 AND state = 'active' AND latest_version_no = (SELECT version_no FROM document_versions WHERE id = ?1 AND workspace_id = ?4 AND document_id = ?3)",
+        "UPDATE documents SET active_version_id = ?1, updated_at = ?2, mime = COALESCE(?5, mime) WHERE id = ?3 AND workspace_id = ?4 AND state = 'active' AND latest_version_no = (SELECT version_no FROM document_versions WHERE id = ?1 AND workspace_id = ?4 AND document_id = ?3)",
       )
-      .bind(versionId, now, documentId, ctx.workspaceId),
+      .bind(versionId, now, documentId, ctx.workspaceId, mime ?? null),
     // b) supersede the other ready versions, only once the document points at this version
     db()
       .prepare(
