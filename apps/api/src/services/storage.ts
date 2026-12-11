@@ -6,6 +6,11 @@ export function versionPrefix(ctx: Ctx, documentId: string, versionId: string): 
   return `ws/${ctx.workspaceId}/doc/${documentId}/v/${versionId}/`;
 }
 
+/** Every R2 key of one document, across all its versions, starts with this prefix (SRS 7.6). */
+export function documentPrefix(ctx: Ctx, documentId: string): string {
+  return `ws/${ctx.workspaceId}/doc/${documentId}/`;
+}
+
 export function originalKey(ctx: Ctx, documentId: string, versionId: string): string {
   return versionPrefix(ctx, documentId, versionId) + "original";
 }
@@ -61,4 +66,16 @@ export async function deletePrefix(prefix: string): Promise<number> {
     cursor = page.truncated ? page.cursor : undefined;
   } while (cursor !== undefined);
   return deleted;
+}
+
+/** Counts the objects under the prefix, page by page. Deletes nothing. */
+export async function countPrefix(prefix: string): Promise<number> {
+  let count = 0;
+  let cursor: string | undefined;
+  do {
+    const page = await env.FILES.list({ prefix, cursor });
+    count += page.objects.length;
+    cursor = page.truncated ? page.cursor : undefined;
+  } while (cursor !== undefined);
+  return count;
 }

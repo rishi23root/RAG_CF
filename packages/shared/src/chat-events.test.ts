@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AskRequestSchema,
+  CitationSchema,
   createSseParser,
   parseChatEvent,
   splitSentences,
@@ -79,5 +80,35 @@ describe("AskRequestSchema", () => {
     expect(AskRequestSchema.safeParse({ question: "   " }).success).toBe(false);
     expect(AskRequestSchema.safeParse({ question: "x".repeat(2001) }).success).toBe(false);
     expect(AskRequestSchema.safeParse({ question: "hi", extra: 1 }).success).toBe(false);
+  });
+});
+
+describe("CitationSchema", () => {
+  const base = {
+    n: 1,
+    documentId: "doc-1",
+    versionId: "ver-1",
+    versionNo: 1,
+    title: "Guide",
+    pageStart: null,
+    pageEnd: null,
+    chunkId: "chunk-1",
+    kind: "text" as const,
+    snippet: "The fee is 42.",
+    source: "text" as const,
+  };
+
+  it("parses a citation of a web page with its URL and section heading", () => {
+    const citation = { ...base, url: "https://docs.example.com/guide", headingPath: "Guide > Fees" };
+    expect(CitationSchema.safeParse(citation).success).toBe(true);
+  });
+
+  it("refuses a URL that is not http or https", () => {
+    const citation = { ...base, url: "javascript:alert(1)" };
+    expect(CitationSchema.safeParse(citation).success).toBe(false);
+  });
+
+  it("still parses a citation without the optional URL and heading", () => {
+    expect(CitationSchema.safeParse(base).success).toBe(true);
   });
 });

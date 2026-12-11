@@ -191,3 +191,118 @@ export const ChunkResponseSchema = z.object({
   }),
 });
 export type ChunkResponse = z.infer<typeof ChunkResponseSchema>;
+
+export const BULK_DELETE_MAX = 50;
+
+export const DocumentIdSchema = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+
+export const DeleteDocumentResponseSchema = z.object({ receiptId: z.string() });
+export type DeleteDocumentResponse = z.infer<typeof DeleteDocumentResponseSchema>;
+
+export const BulkDeleteRequestSchema = z.object({
+  ids: z.array(DocumentIdSchema).min(1).max(BULK_DELETE_MAX),
+});
+export type BulkDeleteRequest = z.infer<typeof BulkDeleteRequestSchema>;
+
+export const BulkDeleteResponseSchema = z.object({ receiptIds: z.array(z.string()) });
+export type BulkDeleteResponse = z.infer<typeof BulkDeleteResponseSchema>;
+
+const CountSchema = z.number().int().nonnegative();
+
+export const DeletionCountsSchema = z.object({
+  r2Objects: CountSchema,
+  vectors: CountSchema,
+  chunks: CountSchema,
+  insights: CountSchema,
+  versions: CountSchema,
+  messagesRedacted: CountSchema,
+});
+export type DeletionCounts = z.infer<typeof DeletionCountsSchema>;
+
+/** Parses a stored counts JSON. A missing or malformed value reads as none (null). */
+export function parseDeletionCounts(json: string | null): DeletionCounts | null {
+  if (!json) return null;
+  try {
+    const parsed = DeletionCountsSchema.safeParse(JSON.parse(json));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export const DeletionReceiptSchema = z.object({
+  id: z.string(),
+  targetType: z.enum(["document", "source", "account"]),
+  targetId: z.string(),
+  status: z.enum(["running", "verified", "failed"]),
+  counts: DeletionCountsSchema.nullable(),
+  startedAt: z.number().int(),
+  verifiedAt: z.number().int().nullable(),
+  summary: z.string(),
+});
+export type DeletionReceipt = z.infer<typeof DeletionReceiptSchema>;
+
+function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
+/** The sentence shown for a receipt. Pure. It never names a document, so no title or filename can reach it. */
+export function receiptSummary(r: { status: "running" | "verified" | "failed"; counts: DeletionCounts | null }): string {
+  if (r.status === "running") return "Deleting…";
+  if (r.status === "failed") return "Deletion could not be verified yet. It will be retried.";
+  const c = r.counts;
+  const parts: string[] = [];
+  if (c && c.r2Objects > 0) parts.push(plural(c.r2Objects, "stored file", "stored files"));
+  if (c && c.chunks > 0) parts.push(plural(c.chunks, "passage", "passages"));
+  if (c && c.vectors > 0) parts.push(plural(c.vectors, "vector", "vectors"));
+  if (c && c.insights > 0) parts.push("summary");
+  if (c && c.messagesRedacted > 0) parts.push(plural(c.messagesRedacted, "chat answer redacted", "chat answers redacted"));
+  return parts.length === 0 ? "Deleted and verified." : `Deleted and verified: ${parts.join(", ")}.`;
+}
+
+/** What a chat answer becomes once a document it cited is deleted (FR-72, SRS 7.6). */
+export const REDACTED_ANSWER = "[This answer cited a document that has been deleted.]";
+
+/** Sources (FR-60, FR-61). The built-in Uploads source's id is the workspace id, also a ULID. */
+export const SourceIdSchema = z.string().regex(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+
+export const SourceSchema = z.object({
+  id: z.string(),
+  type: z.enum(["upload", "url", "crawl", "gdrive", "notion", "s3"]),
+  name: z.string(),
+  url: z.string().nullable(),
+  status: z.enum(["idle", "syncing", "error"]),
+  autoSync: z.boolean(),
+  documentCount: z.number().int().nonnegative(),
+  lastSyncedAt: z.number().nullable(),
+  lastError: z.string().nullable(),
+  createdAt: z.number(),
+});
+export type Source = z.infer<typeof SourceSchema>;
+
+export const SourceListResponseSchema = z.object({ items: z.array(SourceSchema) });
+export type SourceListResponse = z.infer<typeof SourceListResponseSchema>;
+
+/** Crawl is a later task, so only "url" is accepted here. */
+export const CreateSourceRequestSchema = z.strictObject({
+  type: z.literal("url"),
+  url: z.string().trim().min(1).max(2048),
+});
+export type CreateSourceRequest = z.input<typeof CreateSourceRequestSchema>;
+
+export const CreateSourceResponseSchema = z.object({ sourceId: z.string() });
+export type CreateSourceResponse = z.infer<typeof CreateSourceResponseSchema>;
+
+export const SyncSourceResponseSchema = z.object({ sourceId: z.string() });
+export type SyncSourceResponse = z.infer<typeof SyncSourceResponseSchema>;
+
+export const PatchSourceRequestSchema = z
+  .strictObject({
+    autoSync: z.boolean().optional(),
+    name: z.string().trim().min(1).max(200).optional(),
+  })
+  .refine((v) => v.autoSync !== undefined || v.name !== undefined, "Nothing to change.");
+export type PatchSourceRequest = z.input<typeof PatchSourceRequestSchema>;
+
+export const DeleteSourceResponseSchema = z.object({ receiptIds: z.array(z.string()) });
+export type DeleteSourceResponse = z.infer<typeof DeleteSourceResponseSchema>;

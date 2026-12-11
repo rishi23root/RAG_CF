@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@docchat/connectors": "workspace:*",
     "@docchat/providers": "workspace:*",
     "@docchat/rag": "workspace:*",
     "@docchat/shared": "workspace:*",

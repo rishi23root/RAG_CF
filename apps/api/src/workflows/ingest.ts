@@ -31,7 +31,15 @@ const PROCESSING = new Set<string>(["queued", "parsing", "chunking", "embedding"
 /** Every step: three exponential retries, five seconds first, ten minutes at most. */
 const STEP = { retries: { limit: 3, delay: "5 seconds", backoff: "exponential" }, timeout: "10 minutes" } as const;
 
-const ERROR_CODES = ["ENCRYPTED_PDF", "TOO_MANY_PAGES", "NO_TEXT", "PARSE_ERROR", "EMBED_ERROR", "INDEX_TIMEOUT"] as const;
+const ERROR_CODES = [
+  "ENCRYPTED_PDF",
+  "TOO_MANY_PAGES",
+  "NO_TEXT",
+  "PARSE_ERROR",
+  "EMBED_ERROR",
+  "INDEX_TIMEOUT",
+  "DOCUMENT_DELETED",
+] as const;
 type ErrorCode = (typeof ERROR_CODES)[number];
 
 type Stage = "load" | "parse" | "chunk" | "embed" | "insert" | "upsert" | "visibility" | "activate";
@@ -102,10 +110,10 @@ export async function storeChunkRows(ctx: Ctx, versionId: string, chunks: Stored
   return stored.length;
 }
 
-const versionVectorIds = (versionId: string, count: number): string[] =>
+export const versionVectorIds = (versionId: string, count: number): string[] =>
   Array.from({ length: count }, (_, i) => `${versionId}-${i}`);
 
-async function deleteVectors(deps: IngestDeps, ids: string[]): Promise<void> {
+export async function deleteVectors(deps: IngestDeps, ids: string[]): Promise<void> {
   for (let start = 0; start < ids.length; start += INGEST_LIMITS.upsertBatch) {
     await deps.vectors.deleteByIds(ids.slice(start, start + INGEST_LIMITS.upsertBatch));
   }
@@ -117,6 +125,15 @@ function spreadSample(ids: string[], size: number): string[] {
   const picked = new Set<number>();
   for (let i = 0; i < size; i += 1) picked.add(Math.round((i * (ids.length - 1)) / (size - 1)));
   return [...picked].flatMap((index) => ids[index] ?? []);
+}
+
+/**
+ * Stops a run whose document is being deleted (ticket decision 1): no chunk row or vector is written
+ * for a document that is not active. Non-retryable, so the failure handler records it.
+ */
+export async function assertDocumentActive(ctx: Ctx, documentId: string): Promise<void> {
+  const document = await getDocument(ctx, documentId);
+  if (!document || document.state !== "active") throw new NonRetryableError("DOCUMENT_DELETED");
 }
 
 export function codeOf(error: unknown, stage: Stage): ErrorCode {
@@ -314,6 +331,7 @@ export class IngestVersionWorkflow extends WorkflowEntrypoint<CloudflareEnv, Ing
 
       stage = "insert";
       await step.do("insert-chunks", STEP, async (): Promise<{ stored: number }> => {
+        await assertDocumentActive(ctx, documentId);
         await setStage(ctx, documentId, versionId, "indexing", 85);
         const stored = await storeChunkRows(ctx, versionId, await readChunks());
         if (stored !== total) throw new Error("chunk rows incomplete");
@@ -325,6 +343,7 @@ export class IngestVersionWorkflow extends WorkflowEntrypoint<CloudflareEnv, Ing
       const groupCount = Math.ceil(total / group);
       for (let u = 0; u < groupCount; u += 1) {
         await step.do(`upsert-${u}`, STEP, async (): Promise<{ upserted: number }> => {
+          await assertDocumentActive(ctx, documentId);
           if (u === 0) await setStage(ctx, documentId, versionId, "indexing", 90);
           const chunks = (await readChunks()).slice(u * group, (u + 1) * group);
           const rowsByBatch = new Map<number, number[][]>();

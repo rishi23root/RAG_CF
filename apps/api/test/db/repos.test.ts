@@ -8,6 +8,7 @@ import * as documents from "../../src/db/repos/documents";
 import * as chunks from "../../src/db/repos/chunks";
 import * as conversations from "../../src/db/repos/conversations";
 import * as receipts from "../../src/db/repos/receipts";
+import * as system from "../../src/db/repos/system";
 
 // Test storage is shared across tests and files, so every seed uses fresh ids and never assumes an empty table.
 
@@ -15,11 +16,14 @@ interface SeededIds {
   sourceId: string;
   spareSourceId: string;
   documentId: string;
+  externalDocumentId: string;
+  externalId: string;
   versionId: string;
   freeVersionId: string;
   chunkIds: string[];
   conversationId: string;
   messageId: string;
+  citingMessageId: string;
   receiptId: string;
 }
 
@@ -73,6 +77,16 @@ async function seedAll(ctx: Ctx): Promise<SeededIds> {
     }),
     "document",
   );
+  const externalId = `https://example.test/${newId()}`;
+  const external = must(
+    await documents.createDocument(ctx, {
+      source_id: source.id,
+      title: "Web page",
+      mime: "text/html",
+      external_id: externalId,
+    }),
+    "external document",
+  );
   const version = must(
     await documents.createVersion(ctx, {
       document_id: doc.id,
@@ -113,6 +127,15 @@ async function seedAll(ctx: Ctx): Promise<SeededIds> {
     }),
     "message",
   );
+  const citing = must(
+    await conversations.createMessage(ctx, {
+      conversation_id: conversation.id,
+      role: "assistant",
+      content: "An answer.",
+      cited_document_ids: JSON.stringify([doc.id]),
+    }),
+    "citing message",
+  );
   const receipt = must(
     await receipts.createReceipt(ctx, { target_type: "document", target_id: doc.id }),
     "receipt",
@@ -121,11 +144,14 @@ async function seedAll(ctx: Ctx): Promise<SeededIds> {
     sourceId: source.id,
     spareSourceId: spare.id,
     documentId: doc.id,
+    externalDocumentId: external.id,
+    externalId,
     versionId: version.id,
     freeVersionId: freeVersion.id,
     chunkIds: insertedChunks.map((c) => c.id),
     conversationId: conversation.id,
     messageId: message.id,
+    citingMessageId: citing.id,
     receiptId: receipt.id,
   };
 }
@@ -157,10 +183,17 @@ interface IsolationCase {
 const cases: IsolationCase[] = [
   { name: "getSource", kind: "read", run: (ctx, a) => sources.getSource(ctx, a.sourceId) },
   { name: "listSources", kind: "read", run: (ctx) => sources.listSources(ctx) },
+  { name: "getLiveSource", kind: "read", run: (ctx, a) => sources.getLiveSource(ctx, a.sourceId) },
+  { name: "listLiveSources", kind: "read", run: (ctx) => sources.listLiveSources(ctx) },
   {
     name: "updateSource",
     kind: "update",
     run: (ctx, a) => sources.updateSource(ctx, a.sourceId, { name: "Renamed" }),
+  },
+  {
+    name: "markSourceDeleting",
+    kind: "update",
+    run: (ctx, a) => sources.markSourceDeleting(ctx, a.sourceId),
   },
   // The spare source has no documents, so the delete is not blocked by documents.source_id.
   {
@@ -176,6 +209,25 @@ const cases: IsolationCase[] = [
   },
   { name: "getDocument", kind: "read", run: (ctx, a) => documents.getDocument(ctx, a.documentId) },
   { name: "listDocuments", kind: "read", run: (ctx) => documents.listDocuments(ctx) },
+  {
+    name: "getDocumentByExternalId",
+    kind: "read",
+    run: (ctx, a) => documents.getDocumentByExternalId(ctx, a.sourceId, a.externalId),
+  },
+  {
+    name: "listDocumentsBySource",
+    kind: "read",
+    run: (ctx, a) => documents.listDocumentsBySource(ctx, a.sourceId),
+  },
+  {
+    name: "getWorkspaceUsage",
+    kind: "read",
+    // Usage is always an object, so the owner's non-zero usage is kept and a foreign workspace's zero is "nothing".
+    run: async (ctx) => {
+      const usage = await documents.getWorkspaceUsage(ctx);
+      return usage.documents + usage.bytes > 0 ? usage : null;
+    },
+  },
   {
     name: "updateDocument",
     kind: "update",
@@ -295,6 +347,67 @@ const cases: IsolationCase[] = [
     kind: "update",
     run: (ctx, a) => receipts.updateReceipt(ctx, a.receiptId, { status: "verified" }),
   },
+  {
+    name: "beginDocumentDeletion",
+    kind: "update",
+    run: (ctx, a) => documents.beginDocumentDeletion(ctx, a.documentId),
+  },
+  {
+    name: "countDocumentDerived",
+    kind: "read",
+    // A count of zero is "nothing" for a foreign workspace; the owner's count is non-zero.
+    run: async (ctx, a) => {
+      const counted = await chunks.countDocumentDerived(ctx, a.documentId);
+      return counted.chunks + counted.insights > 0 ? counted : null;
+    },
+  },
+  {
+    name: "deleteDocumentDerived",
+    kind: "delete",
+    run: async (ctx, a) => {
+      const removed = await chunks.deleteDocumentDerived(ctx, a.documentId);
+      return removed.chunks + removed.insights > 0 ? removed : null;
+    },
+  },
+  {
+    name: "maxOrdinalByVersion",
+    kind: "read",
+    run: async (ctx, a) => {
+      const ordinals = await chunks.maxOrdinalByVersion(ctx, a.documentId);
+      return ordinals.size > 0 ? ordinals : null;
+    },
+  },
+  {
+    name: "countMessagesCiting",
+    kind: "read",
+    run: async (ctx, a) => {
+      const count = await conversations.countMessagesCiting(ctx, a.documentId);
+      return count > 0 ? count : null;
+    },
+  },
+  {
+    name: "redactMessagesCiting",
+    kind: "update",
+    run: async (ctx, a) => {
+      const redacted = await conversations.redactMessagesCiting(ctx, a.documentId);
+      return redacted > 0 ? redacted : null;
+    },
+  },
+  {
+    // deleteDocumentRows returns nothing, so the case reports the document as it was before the delete.
+    name: "deleteDocumentRows",
+    kind: "delete",
+    run: async (ctx, a) => {
+      const before = await documents.getDocument(ctx, a.documentId);
+      await documents.deleteDocumentRows(ctx, a.documentId);
+      return before;
+    },
+  },
+  {
+    name: "findReceiptForTarget",
+    kind: "read",
+    run: (ctx, a) => receipts.findReceiptForTarget(ctx, "document", a.documentId),
+  },
 ];
 
 describe("repositories: workspace isolation", () => {
@@ -331,12 +444,16 @@ const EXEMPT = [
   "ftsSearch",
   "loadGatedChunks",
   "listAdjacentChunks",
+  // The system sweep query. It is cross-workspace by design and is tested in delete.test.ts.
+  "listStuckDeletions",
+  // Pure helper: parses a source row already read. It takes no ctx and touches no D1 table.
+  "parseSourceConfig",
 ];
 
 describe("repositories: coverage guard", () => {
   it("every exported repo function has an isolation case, except the exempt ones", () => {
     const exported: string[] = [];
-    for (const mod of [workspaces, sources, documents, chunks, conversations, receipts]) {
+    for (const mod of [workspaces, sources, documents, chunks, conversations, receipts, system]) {
       for (const [key, value] of Object.entries(mod)) {
         if (typeof value === "function") exported.push(key);
       }
@@ -471,5 +588,15 @@ describe("repositories: guarded inserts", () => {
       .bind(idsA.freeVersionId)
       .first<{ n: number }>();
     expect(stored?.n).toBe(0);
+  });
+});
+
+describe("repositories: deleteDocumentRows", () => {
+  it("leaves an active document and its versions alone", async () => {
+    const ctx = await seedCtx();
+    const ids = await seedAll(ctx);
+    await documents.deleteDocumentRows(ctx, ids.documentId);
+    expect(await documents.getDocument(ctx, ids.documentId)).not.toBeNull();
+    expect((await documents.listVersions(ctx, ids.documentId)).length).toBe(2);
   });
 });

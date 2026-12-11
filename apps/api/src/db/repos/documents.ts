@@ -2,6 +2,7 @@ import { newId } from "../../lib/ids";
 import { db } from "../client";
 import { deleteScoped, getScoped, insertScoped, listScoped, updateScoped } from "../scoped";
 import type { Ctx, DocumentRow, VersionRow } from "../types";
+import { createReceipt, findReceiptForTarget } from "./receipts";
 
 export async function createDocument(
   ctx: Ctx,
@@ -33,6 +34,31 @@ export function getDocument(ctx: Ctx, id: string): Promise<DocumentRow | null> {
   return getScoped<DocumentRow>(ctx, "documents", id);
 }
 
+/** The document a source made for one external item (for URL imports, the URL). Any state. */
+export async function getDocumentByExternalId(
+  ctx: Ctx,
+  sourceId: string,
+  externalId: string,
+): Promise<DocumentRow | null> {
+  const rows = await listScoped<DocumentRow>(ctx, "documents", { source_id: sourceId, external_id: externalId }, "id");
+  return rows[0] ?? null;
+}
+
+export function listDocumentsBySource(ctx: Ctx, sourceId: string): Promise<DocumentRow[]> {
+  return listScoped<DocumentRow>(ctx, "documents", { source_id: sourceId }, "created_at, id");
+}
+
+/** What counts against the quotas (FR-12): every document row, and the bytes of versions that still have a file. */
+export async function getWorkspaceUsage(ctx: Ctx): Promise<{ documents: number; bytes: number }> {
+  const row = await db()
+    .prepare(
+      "SELECT (SELECT COUNT(*) FROM documents WHERE workspace_id = ?1) AS documents, (SELECT COALESCE(SUM(size_bytes), 0) FROM document_versions WHERE workspace_id = ?1 AND r2_key IS NOT NULL) AS bytes",
+    )
+    .bind(ctx.workspaceId)
+    .first<{ documents: number; bytes: number }>();
+  return { documents: row?.documents ?? 0, bytes: row?.bytes ?? 0 };
+}
+
 export function listDocuments(ctx: Ctx): Promise<DocumentRow[]> {
   return listScoped<DocumentRow>(ctx, "documents", {}, "created_at DESC, id DESC");
 }
@@ -52,6 +78,56 @@ export function updateDocument(
 
 export function deleteDocument(ctx: Ctx, id: string): Promise<boolean> {
   return deleteScoped(ctx, "documents", { id });
+}
+
+/**
+ * Starts deleting a document: the receipt and the 'deleting' mark are written in one D1 batch.
+ * Concurrent DELETEs of one document get one receipt. Returns null when the document is not the caller's.
+ */
+export async function beginDocumentDeletion(
+  ctx: Ctx,
+  documentId: string,
+): Promise<{ receiptId: string; created: boolean } | null> {
+  const now = Date.now();
+  const receiptId = newId();
+  const [receiptInsert] = await db().batch([
+    db()
+      .prepare(
+        "INSERT INTO deletion_receipts (id, workspace_id, target_type, target_id, status, counts_json, started_at, verified_at) SELECT ?, ?, 'document', ?, 'running', NULL, ?, NULL WHERE EXISTS (SELECT 1 FROM documents WHERE id = ? AND workspace_id = ? AND state = 'active')",
+      )
+      .bind(receiptId, ctx.workspaceId, documentId, now, documentId, ctx.workspaceId),
+    db()
+      .prepare("UPDATE documents SET state = 'deleting', updated_at = ? WHERE id = ? AND workspace_id = ? AND state = 'active'")
+      .bind(now, documentId, ctx.workspaceId),
+  ]);
+  if ((receiptInsert?.meta.changes ?? 0) > 0) return { receiptId, created: true };
+
+  const document = await getDocument(ctx, documentId);
+  if (!document) return null;
+  if (document.state === "deleting") {
+    const existing = await findReceiptForTarget(ctx, "document", documentId);
+    if (existing) return { receiptId: existing.id, created: false };
+    const created = await createReceipt(ctx, { target_type: "document", target_id: documentId });
+    return { receiptId: created.id, created: true };
+  }
+  return null;
+}
+
+/**
+ * Removes a document's version and document rows, once its vectors and R2 objects are verified gone.
+ * Only a document in 'deleting' state is removed, so an active document is never touched.
+ */
+export async function deleteDocumentRows(ctx: Ctx, documentId: string): Promise<void> {
+  await db().batch([
+    db()
+      .prepare(
+        "DELETE FROM document_versions WHERE document_id = ? AND workspace_id = ? AND EXISTS (SELECT 1 FROM documents WHERE id = ? AND workspace_id = ? AND state = 'deleting')",
+      )
+      .bind(documentId, ctx.workspaceId, documentId, ctx.workspaceId),
+    db()
+      .prepare("DELETE FROM documents WHERE id = ? AND workspace_id = ? AND state = 'deleting'")
+      .bind(documentId, ctx.workspaceId),
+  ]);
 }
 
 export async function createVersion(
