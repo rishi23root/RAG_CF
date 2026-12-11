@@ -15,9 +15,7 @@ Source: `CLAUDE.md`. If this file and `CLAUDE.md` differ, `CLAUDE.md` wins.
 - `next dev` does not run Workflows. Test the full pipeline on the built Worker.
 
 ## Accessibility
-- Every form field has a label.
-- Manage focus so it stays visible.
-- Use aria-live for streaming answers.
+- Accessible UI: labels, focus, and aria-live for streaming answers.
 
 ## Privacy and errors
 - Load no third-party trackers.

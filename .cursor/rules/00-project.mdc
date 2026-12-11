@@ -1,5 +1,5 @@
 ---
-description: DocChat project rules: stack, layout, commands, infrastructure rules, conventions. CLAUDE.md is the source.
+description: DocChat project rules: stack, layout, commands, product and infrastructure rules, conventions. CLAUDE.md is the source.
 globs:
 alwaysApply: true
 ---
@@ -8,18 +8,16 @@ alwaysApply: true
 
 `CLAUDE.md` at the repository root is the source for this file. If this file and `CLAUDE.md` differ, `CLAUDE.md` wins.
 
-DocChat lets users chat with their own documents. Every answer cites its sources.
-
 ## Stack and layout
 - One Cloudflare Worker, `docchat`, defined by the root `wrangler.jsonc`.
 - `apps/web`: Next.js 16 (App Router), Tailwind CSS v4, shadcn/ui, built with `@opennextjs/cloudflare`.
 - `apps/web/worker.ts`: the Worker entry. `/api` goes to Express 5. Everything else goes to Next.js.
 - `apps/api`: the Express 5 app, imported by the Worker. D1 migrations live in `apps/api/migrations`.
-- `packages/shared`, `packages/rag`, `packages/providers`, `packages/connectors`.
-- Data: D1 (tables and FTS5), R2 (private files), Vectorize, Workers AI.
+- `packages/shared`, `packages/rag`, `packages/providers`, `packages/connectors`. Data: D1 (with FTS5), R2, Vectorize, Workers AI.
 
 ## Commands
-- `pnpm i`, `pnpm dev`, `pnpm run deploy`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`, `pnpm eval`.
+- `pnpm i`, `pnpm dev`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`, `pnpm eval`.
+- `pnpm run provision` comes before `pnpm run deploy`. Use `pnpm run deploy`, because bare deploy is a pnpm built-in.
 - Database: `pnpm db:migrate:local` and `pnpm db:migrate:remote`. Add new migration files only. Never edit an applied migration.
 
 ## Infrastructure rules
@@ -28,8 +26,14 @@ DocChat lets users chat with their own documents. Every answer cites its sources
 3. One Worker only. No second Worker and no service binding between app parts. A companion Worker needs the owner's explicit approval first (ADR-009). Stop and report if a problem seems to need one.
 4. `scripts/provision.ts` creates the Vectorize index and its metadata indexes. Create metadata indexes before any vector insert.
 5. Attach the custom domain only through the `routes` entry with `custom_domain: true`.
-6. Secrets live in Worker secrets and in `.dev.vars`, both git-ignored. Only secret names appear in the repository. Never hardcode, print or commit a value.
+6. Secret values live in Worker secrets and, locally, in `.dev.vars` (git-ignored). Only secret names appear in the repository. Never hardcode, print or commit a value.
 7. If wrangler writes generated ids into `wrangler.jsonc`, review the diff before you commit it.
+
+## Product rules (all code)
+- Scope every query on user data by `workspace_id` from the session, never from the request.
+- Never log document text, chunks, prompts, questions, answers, filenames or imported URLs.
+- Answers must be grounded and cited. Weak evidence means refusal.
+- Delete means gone. Removing a document removes its files, vectors, chunks, insights and versions, and redacts the answers that cited it.
 
 ## Conventions
 - TypeScript strict, ESM, no `any`. Use `unknown` with zod.
