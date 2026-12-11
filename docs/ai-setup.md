@@ -15,24 +15,24 @@ This file records how DocChat was built with AI tools, which prompts matter, and
 - **UI.** `docs/SRS.md` section 9.2 expects Claude Code for backend and RAG, and Cursor for the UI. The history does not show that split. 26 of the 28 commits that touch `apps/web` carry a Claude trailer. The other two are merge commits.
 - **Cursor.** The files in `.cursor/rules/` give a Cursor user the same rules as `CLAUDE.md`. No commit mentions Cursor. Cursor ran the `grok-4.7` reviews on PRs #50 to #52.
 - **Review.** Verdicts and voice reports are posted as PR comments and reviews. Claude Opus 5.5 appears in the comments or reviews of 30 PRs, and Codex `gpt-6-luna` in 25. Claude Fable 5.2 reviewed once, on PR #50, as a same-provider replacement. Issue #2 requires a review from a model provider other than the builder's, and a second voice for a `risk-high` PR.
-- **Roles.** Issue #2 and other issue comments describe these seats:
-  - **Orchestrator.** Files issues, starts the threads and merges reviewed PRs into `feature/docchat-v1`. Its comments start with "Orchestrator" and record each merge.
-  - **Lead.** One per issue thread. It plans the work and checks it. Issue #47 says: "mid lead, build mode; a junior builds, this session checks."
-  - **Junior builder.** Builds the change. The seat-start lines in PR bodies name the junior seat. Claude Haiku 5.5 appears in 16 of the 18 bodies with a seat start, and Claude Sonnet 5.5 in 2. PR #60 says "this session's own model".
-  - **Reviewers.** Models from a provider other than the builder's (see Review).
-  - **Owner.** Approves work and decides the held PRs and waivers. Only the owner merges PR #1 into `main`. PR #1 is still open.
+- **Roles.** Visible in issue #2, the issue comments and the PR bodies:
+  - **Orchestrator.** Files the issues, writes each issue's run rules, starts the threads and merges into `feature/docchat-v1`. Merges are recorded as `MERGED:` comments on the issues.
+  - **Lead.** One per issue thread. It plans the work and checks it.
+  - **Junior builder.** Writes the change. 18 PR bodies carry a junior "Seat start" line: 15 name Claude Haiku 5.5, two name Claude Sonnet 5.5, and one the session's own model.
+  - **Reviewers.** Separate models that did not write the change (see Review). Where no other provider could run, the PR body says so (PR #51 is one example).
+  - **Owner.** Approves the work, decides held PRs and waivers, and alone merges into `main` (PR #1).
 
 ## B. Workflow, task by task
 
-- `docs/TASKS.md` lists the tasks in order, with their acceptance criteria. Issue #2 is the build plan. It says there is one issue per task: 47 issues, T-00 to T-63.
-- Each issue is one PR into `feature/docchat-v1`. 34 of the 35 PRs in the repository have that base. PR #1 has `main`.
-- Issue #2 says the orchestrator committed the repository skeleton (T-00), the root `wrangler.jsonc` (T-03A), the single Worker (T-01) and the local half of both spikes (T-02, T-02A) straight to the integration branch, on the owner's direct instruction.
-- Each thread works in its own git worktree, cut from `feature/docchat-v1`. Two threads run at a time (issue #2).
-- Issue bodies carry a Technical Dependencies block. Its fields are Level, Mode, Risk, Touches, Must not touch, Seam to test, Blocked by and Base.
-- Orchestrator comments on an issue give the run rules for that run. They open with "Orchestrator. Run rules for this issue."
-- Each review verdict names the commit it covers.
-- Be plain about fixes. Eight PR bodies say "not re-reviewed". PR #74 is one example: its review had a send-back from Opus and an approval from Codex, and its fix was not re-reviewed.
-- CI (`.github/workflows/ci.yml`) runs in the `checks` job: `pnpm typecheck`, `pnpm lint`, `pnpm check:config` and the unit and integration tests. A separate `isolation` job runs the isolation suite. A `gitleaks` job scans the git history for secrets.
+1. **Task.** `docs/TASKS.md` lists the tasks in order, with acceptance criteria. Issue #2 is the build plan: one issue per task, one PR per issue, into `feature/docchat-v1`.
+2. **Issue.** Each task issue carries a Technical Dependencies block: Level, Mode, Risk, Touches, Must not touch, Seam to test, Blocked by and Base. Follow-up issues filed later may not have one.
+3. **Run rules.** The orchestrator adds a comment that opens "Orchestrator. Run rules for this issue." and starts a thread.
+4. **Build.** The thread works in its own git worktree. Two threads run at a time (issue #2). The lead plans, a junior builds and the lead checks.
+5. **Checks.** [CI](../.github/workflows/ci.yml) runs `pnpm typecheck`, `pnpm lint`, `pnpm check:config` and the unit and integration tests, an isolation job, and a gitleaks scan of the history.
+6. **Review.** Independent reviewers judge one commit. Findings are fixed in one pass. Eight PR bodies say a fix was "not re-reviewed"; PR #74 is one example.
+7. **Merge.** The orchestrator merges the PR into `feature/docchat-v1`. The final PR #1 takes that branch to `main`, and only the owner merges it.
+
+The first tasks did not follow these steps: issue #2 says the orchestrator committed the repository skeleton (T-00), the root `wrangler.jsonc` (T-03A), the single Worker (T-01) and the local half of both spikes (T-02, T-02A) straight to the integration branch, on the owner's direct instruction.
 
 ## C. Prompts that mattered
 
@@ -57,7 +57,7 @@ The check is not a model prompt. It is deterministic code in [verify.ts](../pack
 
 - A factual sentence needs a valid citation.
 - Numbers and quoted spans must appear in the cited sources.
-- A sentence fails when fewer than 40% of its content words (by stem) appear in its cited sources.
+- A factual sentence also fails when fewer than 40% of its content words (by stem) appear in its cited sources.
 
 It returns one of three verdicts:
 

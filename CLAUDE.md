@@ -13,7 +13,7 @@ Specs: `docs/SRS.md` (requirements and design, Sections 1 to 14) and `docs/TASKS
 - `packages/shared` (zod schemas, types, limits), `packages/rag` (parse, chunk, retrieve, gate, verify, prompts; pure TS), `packages/providers` (model interfaces + Workers AI impls), `packages/connectors` (connector interface, upload, url).
 
 ## Commands
-- `pnpm i` · `pnpm dev` (creates `.dev.vars` if missing; runs `pnpm run provision` only when `CLOUDFLARE_API_TOKEN` is set; applies local D1 migrations; builds; runs `wrangler dev --env dev`) · `pnpm run provision`, then `pnpm run deploy` (bare deploy is a pnpm built-in; it checks the credentials, that `APP_URL` is a public https URL and that local fakes are off, then builds, then runs remote migrations and `wrangler deploy`; on a first run the deploy comes before the migrations)
+- `pnpm i` · `pnpm dev` (creates `.dev.vars` if missing; runs `pnpm run provision` only when `CLOUDFLARE_API_TOKEN` is set; applies local D1 migrations; builds; runs `wrangler dev --env dev`) · `pnpm run provision`, then `pnpm run deploy` (`run` is needed because pnpm has its own deploy command. The script checks the credentials, that `APP_URL` is a public https URL and that local fakes are off, then builds, applies remote migrations and runs `wrangler deploy`; on a first run it deploys before migrating)
 - `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm test:e2e` · `pnpm eval`
 - DB: `pnpm db:migrate:local` / `pnpm db:migrate:remote` (`wrangler d1 migrations apply DB --local/--remote -c wrangler.jsonc`). New migration files only; never edit an applied migration.
 
