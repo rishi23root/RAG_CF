@@ -12,7 +12,7 @@ Users need accounts so that each user's documents stay private (C2). SRS assumpt
 - Auth is Better Auth (`apps/api/src/routes/auth.ts`), with email and password enabled, `minPasswordLength: 10` and `maxPasswordLength: 128`. Sign-up signs the user in at once (`autoSignIn: true`). Email verification is not configured, so an address is not checked.
 - Each new user gets a workspace when the user row is created (`databaseHooks.user.create`).
 - Sessions last 7 days and refresh after one day (`session.expiresIn`, `session.updateAge`).
-- Turnstile guards the risky steps. `POST /sign-up/email` needs a valid Turnstile pass, and so does sign-in after more than 3 failed attempts for the same email in 15 minutes. The pass is consumed once (`middleware/turnstile.ts`). The failure counter is hashed (SHA-256 of the lowercased email), not stored as the address.
+- Turnstile guards the risky steps. `POST /sign-up/email` needs a valid Turnstile pass, and so does sign-in from the 4th attempt for the same email within 15 minutes (the counter counts the current attempt, so `attempts > 3`; a successful sign-in clears it). The pass is consumed once (`middleware/turnstile.ts`). The failure counter is hashed (SHA-256 of the lowercased email), not stored as the address.
 - Rate limits sit in front of these routes: sign-up and sign-in are limited per client IP (`RL_SIGNUP` 5 a minute, `RL_AUTH` 10 a minute). Better Auth's own rate limiter is turned off (`rateLimit: { enabled: false }`).
 - Expired rows of the failure counter and of Turnstile passes are deleted by the 15-minute cron (`apps/api/src/scheduled.ts`).
 

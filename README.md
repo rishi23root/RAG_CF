@@ -93,7 +93,7 @@ flowchart LR
 
 **Three isolation layers.** (1) Each workspace is its own Vectorize namespace, and queries filter on the versions in scope. (2) Every candidate passes a D1 check on workspace, live version, scope and embedding model. (3) SQL lives only in repositories that take the request's workspace, and a request for another workspace's id returns 404.
 
-**Versioning.** A replacement or re-index creates a new version. Only the version named by `documents.active_version_id` is searched. After activation the older versions' vectors, chunks and files are removed. Their version rows stay.
+**Versioning.** A replacement or re-index creates a new version. Only the version named by `documents.active_version_id` is searched. If a new version fails ingestion, the previous version stays active. After activation the older versions' vectors, chunks and files are removed. Their version rows stay.
 
 **Deletion with a receipt.** Deleting a document starts a Workflow. It removes vectors, chunks, insights and R2 objects, redacts the chat answers that cited the document, and then checks that nothing is left. Only a passed check marks the receipt `verified`. Deleting a URL source shows its receipt in the UI. Document deletion is in the API only (see section 8).
 
@@ -108,7 +108,7 @@ Mechanism: the evidence gate refuses before any model call, and a citation check
 Mechanism: the three isolation layers (section 4), no content in logs (`log()` takes an allow-list of fields), files served only through the API with `private, no-store`, and security headers on every response. Tests: [suite-isolation.test.ts](apps/api/test/db/suite-isolation.test.ts), [repos.test.ts](apps/api/test/db/repos.test.ts), [privacy-logs.test.ts](apps/api/test/db/privacy-logs.test.ts). Partly met: the remote isolation run has not been done. The code does not set or check zero-data-retention on model providers. No AI gateway is configured in `wrangler.jsonc`; if `AI_GATEWAY_ID` is set, model calls skip the gateway cache and gateway log collection.
 
 **C3: "I upload a newer version… can't have answers coming from the old one."**
-Mechanism: versions with one-batch activation, retrieval that reads only the live version, a purge of superseded data after activation (ADR-006). Tests: [suite-version-swap.test.ts](apps/api/test/db/suite-version-swap.test.ts), [reindex.test.ts](apps/api/test/db/reindex.test.ts). Partly met: only the newest version can be answered from, and a failed purge is not retried by anything (ADR-006). Old chat citations keep their snippets until the document is deleted.
+Mechanism: versions with one-batch activation, retrieval that reads only the active version, and a purge of superseded data after activation (ADR-006). If a new version fails ingestion, the previous version stays active and keeps answering. Tests: [suite-version-swap.test.ts](apps/api/test/db/suite-version-swap.test.ts), [reindex.test.ts](apps/api/test/db/reindex.test.ts). Partly met: if the purge of superseded data fails, nothing retries it (ADR-006). Old chat citations keep their snippets until the document is deleted.
 
 **C4: "Long PDFs full of tables, not neat text."**
 Mechanism: a PDF parser written for this app (ADR-003, ADR-011) that detects tables, joins tables across pages, repeats table headers in table chunks, and cites pages. Scanned pages go to OCR (ADR-014). Tests: [parse.test.ts](packages/rag/src/parse/parse.test.ts), [document.test.ts](packages/rag/src/parse/document.test.ts), [suite-table.test.ts](apps/api/test/db/suite-table.test.ts). Partly met: layouts the parser has not seen fall back to plain paragraphs. One citation test for a cell on page 21 is marked as a known failure (`it.fails`, issue #85). In the eval, table questions were answered correctly in 0 of 10 cases on fake models.
@@ -176,13 +176,13 @@ What this run does not show:
 
 From SRS 1.4 (phase 1 non-goals):
 
-- **Team workspaces, sharing, roles.** The brief is single-user. The data model keeps a workspace id on every row, so this can come later.
-- **SSO, admin console, billing.** Not needed for the brief.
+- **Team workspaces, sharing, roles.** The project requirements are single-user. The data model keeps a workspace id on every row, so this can come later.
+- **SSO, admin console, billing.** Not needed by the project requirements.
 - **Editing documents, or answers from general knowledge.** Answers must come from the user's documents, so the app refuses instead.
 - **Connectors beyond upload and URL import.** Drive, Notion and S3 are designed but not built.
 - **Real-time collaborative chat, mobile apps.** Not in scope.
 - **Answer caching.** A cache is another copy of derived content to purge (ADR-005).
-- **Cloudflare AI Search.** It is a ready-made retrieval product, and the brief forbids one (ADR-008).
+- **Cloudflare AI Search.** It is a ready-made retrieval product, and the project requirements forbid one (ADR-008).
 
 Planned but not built yet:
 
@@ -233,7 +233,7 @@ Prices were read from Cloudflare's public pricing pages on **11 Dec 2026**. Chec
 | **100-page PDF in total** (OCR of scanned pages not included) | | **about $0.0085** |
 | One question (6k input + 500 output on gpt-oss-120b) | 6,000 × $0.35 / M + 500 × $0.75 / M | about $0.0025 |
 
-The insights figure is on the high side: the built insights step caps its input near 12,000 tokens (ADR-021, see `packages/rag/src/prompts/insights.ts`). A follow-up rewrite, or one regeneration after a failed check, adds to the question cost. The reranker and the query embedding are negligible. A refused question calls no model. The free daily neurons cover roughly 40 such questions (about 225 neurons each, from the brief's estimate). An idle app costs about the $5 base fee.
+The insights figure is on the high side: the built insights step caps its input near 12,000 tokens (ADR-021, see `packages/rag/src/prompts/insights.ts`). A follow-up rewrite, or one regeneration after a failed check, adds to the question cost. The reranker and the query embedding are negligible. A refused question calls no model. A question uses about 225 neurons: (6,000 × 31,818 + 500 × 68,182) / 1,000,000 ≈ 225, using the neuron rates of 31,818 per M input tokens and 68,182 per M output tokens from the Workers AI pricing page. The free allowance of 10,000 neurons a day therefore covers about 44 such questions. An idle app costs about the $5 base fee.
 
 **Ceilings.** From SRS NFR-33, as the pages state them today:
 

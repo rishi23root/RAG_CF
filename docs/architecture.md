@@ -1,6 +1,6 @@
 # DocChat architecture
 
-This page describes the code as it is in this checkout (HEAD of branch `t-60-docs`, recorded 11 Dec 2026). The plan is in `docs/SRS.md`. Where the plan describes something the code does not do, this page says "not built". The short version is in the README.
+This page describes the code as of 11 Dec 2026. The plan is in `docs/SRS.md`. Where the plan describes something the code does not do, this page says "not built". The short version is in the README.
 
 Nothing here has run on Cloudflare yet. All runs so far used local stand-ins for Workers AI and Vectorize (see `eval/report.md`).
 
@@ -76,7 +76,7 @@ Express checks the `Origin` header on every POST, PUT, PATCH and DELETE under `/
 
 ## 3. Ingestion sequence
 
-Ingestion runs in `IngestVersionWorkflow` (`apps/api/src/workflows/ingest.ts`). The upload route stores the original in R2, creates a `document_versions` row with status `processing`, and starts the Workflow with the workspace, document and version ids.
+Ingestion runs in `IngestVersionWorkflow` (`apps/api/src/workflows/ingest.ts`). The upload route stores the original in R2, creates a `document_versions` row with status `queued` (the default in `apps/api/src/db/repos/documents.ts`), and starts the Workflow with the workspace, document and version ids. The workflow then moves the status through the stages listed in section 8. A version is `ready` once it is active.
 
 ```mermaid
 sequenceDiagram
@@ -89,7 +89,7 @@ sequenceDiagram
   participant VZ as Vectorize
   U->>API: POST /api/documents (raw file body)
   API->>R2: store original under the version key
-  API->>D1: create version row (processing)
+  API->>D1: create version row (queued)
   API->>WF: start with workspace, document and version ids
   WF->>D1: load step, check version and document
   loop each 25 PDF pages
@@ -208,7 +208,7 @@ See section 15 for what remains outside the app after a delete.
 - A version becomes live in one D1 batch (`activateVersion`). Ingestion only does this after the visibility check passes.
 - After activation, `purge-old` removes each older version's vectors, chunk rows, insight row, R2 prefix and `r2_key`. The version row stays with status `superseded` (ADR-006).
 - Earlier chat answers keep their citation snippets (up to 300 characters). Only deleting the document redacts them.
-- Re-index copies the active original to the new version's key and runs ingestion again (ADR-023). It returns 409 while the newest version is still processing.
+- Re-index copies the active original to the new version's key and runs ingestion again (ADR-023). It returns 409 while the newest version has not finished ingesting.
 - Version history is not kept, and a version-history panel is not built.
 
 ## 7. Isolation layers
@@ -227,11 +227,11 @@ Tables from `apps/api/migrations/0001_init.sql`. It is the only migration file i
 
 | Table | Key columns (short) | Notes |
 |---|---|---|
-| `user`, `session`, `account`, `verification` | Better Auth tables | Created by the auth library on D1 (ADR-007, ADR-010) |
+| `user`, `session`, `account`, `verification` | Better Auth tables | Defined with lowercase `create table` statements in `0001_init.sql`; Better Auth reads and writes them (ADR-007, ADR-010) |
 | `workspaces` | `id`, `owner_user_id` (unique), `name`, `plan` | One workspace per user, created on user creation |
 | `sources` | `id`, `workspace_id`, `type`, `name`, `config_json`, `status`, `auto_sync`, `last_synced_at`, `last_error` | URL sources and the uploads source. `auto_sync` is stored but nothing acts on it yet |
 | `documents` | `id`, `workspace_id`, `source_id`, `external_id`, `title`, `mime`, `active_version_id`, `latest_version_no`, `state` (`active` or `deleting`) | One row per document |
-| `document_versions` | `id`, `document_id`, `version_no` (unique per document), `filename`, `r2_key`, `sha256`, `size_bytes`, `page_count`, `status`, `progress`, `error_code`, `embed_model`, `chunk_count`, `workflow_instance_id`, `vector_mutation_id` | Statuses include `processing`, `ready`, `failed`, `superseded`. `purged` exists but is never set |
+| `document_versions` | `id`, `document_id`, `version_no` (unique per document), `filename`, `r2_key`, `sha256`, `size_bytes`, `page_count`, `status`, `progress`, `error_code`, `embed_model`, `chunk_count`, `workflow_instance_id`, `vector_mutation_id` | `status` is one of `queued`, `parsing`, `chunking`, `embedding`, `indexing`, `activating`, `ready`, `failed`, `superseded`, `purged` (checked by the migration). `purged` is never set by the code |
 | `chunks` | `id` (unique, also the vector id), `workspace_id`, `document_id`, `version_id`, `ordinal`, `kind`, `page_start`, `page_end`, `heading_path`, `text`, `context_prefix`, `token_count` | Chunk text lives only here |
 | `chunks_fts` | FTS5 external-content table over `chunks` | Insert and delete triggers keep it in step |
 | `insights` | `version_id` (primary key), `status`, `summary`, `outline_json`, `key_facts_json`, `questions_json` | One row per version |
@@ -313,7 +313,7 @@ Rate limits (`wrangler.jsonc`, `ratelimits`; key in brackets):
 | `RL_UPLOAD` | 10 per 60 s | user (upload) or user (URL key) | Upload, re-index, URL import and sync |
 | `RL_CHAT` | 20 per 60 s | user | Chat questions |
 
-Only POST requests on these routes are limited. Other routes, including delete and bulk delete, have no rate limit. Sign-in has a second, separate limit: after 3 failures in 15 minutes for one email address (stored as a SHA-256 hash), Turnstile is required (`apps/api/src/routes/auth.ts`).
+Only POST requests on these routes are limited. Other routes, including delete and bulk delete, have no rate limit. Sign-in has a second, separate limit: from the 4th sign-in attempt for one email address within 15 minutes, Turnstile is required. The counter keys on a SHA-256 hash of the address and is cleared by a successful sign-in (`apps/api/src/routes/auth.ts`).
 
 ## 13. Logging, security headers and privacy
 
@@ -321,7 +321,7 @@ Logging (`apps/api/src/lib/log.ts`):
 
 - `log()` accepts only the fields in its allow-list: ids (the workspace id is replaced by an 8-character hash), counts, durations, statuses, error codes and model names.
 - String values are cut at 200 characters. An unknown field throws.
-- The API code has one `console.log`, inside `log.ts`. The other `console` calls are in `scripts/`. No request body is logged (CLAUDE.md, rule 4). The tests check that the logs carry no document or question text (`apps/api/test/db/suite-isolation.test.ts`).
+- The API code has one `console.log`, inside `log.ts`. The other `console` calls are in `scripts/`. No request body is logged (CLAUDE.md, rule 4). The main test is `apps/api/test/db/privacy-logs.test.ts`. It runs an upload, the ingestion, a URL import, a chat question and a delete, then checks that the captured log text contains none of six sentinel strings (in the file text, filename, URL, page text, question and answer). It also checks that each request logs one `http.request` line with the route pattern, an 8-character workspace hash (never the raw id) and a request id. A smaller check at the end of `apps/api/test/db/suite-isolation.test.ts` confirms two sentinel tokens are absent from the logs and that the gate and ingest events are present.
 
 Security headers (`apps/api/src/lib/security-headers.ts`) on every response from the Worker:
 

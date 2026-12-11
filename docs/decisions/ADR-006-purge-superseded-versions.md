@@ -5,7 +5,7 @@
 
 ## Context
 
-A document can be replaced by a newer upload, or re-indexed (ADR-023). Keeping every old version's file, chunks and vectors would mean an answer could still come from an old version, and every delete would have to reach all of them (C3, C6). The brief asks for no history of old files, so each superseded version is removed.
+A document can be replaced by a newer upload, or re-indexed (ADR-023). Keeping every old version's file, chunks and vectors would mean an answer could still come from an old version, and every delete would have to reach all of them (C3, C6). SRS 9.1 item 6 chooses to purge old versions instead of keeping history, so each superseded version is removed.
 
 ## Decision
 
@@ -27,12 +27,12 @@ Retrieval never reads a superseded version: the D1 gate drops candidates whose v
 
 ## Options turned down
 
-- **Keep old versions for history.** It would keep old files, chunks and vectors. The brief's delete rule would then cover more copies. Turned down. A version-history panel is not built (see README).
+- **Keep old versions for history.** It would keep old files, chunks and vectors. The delete rule (SRS C6) would then cover more copies. Turned down. A version-history panel is not built (see README).
 - **Purge before activation.** A failed upload would leave the document with no working version. Turned down: the old version keeps serving until the new one is active.
 
 ## Consequences and trade-off
 
-- Only the newest version can be answered from. An old file cannot be restored from the app.
+- Only the active version can be answered from. If a new version fails ingestion, the previous version stays active and keeps answering. An old file cannot be restored from the app.
 - A re-index costs a copy of the file until the old version is purged (ADR-023).
 - `purge-old` runs after activation, so the new version serves even if it fails. Its step retries 3 times. If the retries run out, the ingest instance fails, and the superseded data stays. The cron sweeper (ADR-019) restarts stuck document deletions only, so nothing in the code retries this purge. This is a known gap, recorded here and in the README risk list.
 - Chat answers keep the citation snippets of superseded versions (see above). Deleting the document is the only path that redacts them.

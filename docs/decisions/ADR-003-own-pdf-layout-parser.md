@@ -5,7 +5,7 @@
 
 ## Context
 
-The brief names long PDFs full of tables as a main case (SRS 1.2, C4). Citations must show a page number, and tables must keep their rows and columns. Cloudflare's `toMarkdown` converts a PDF to one Markdown string. Its output has page structure only when the PDF is tagged (PDF/UA). Untagged PDFs come back as plain page text without reliable page boundaries (SRS 6.2.3).
+The project requirements name long PDFs full of tables as a main case (SRS 1.2, C4). Citations must show a page number, and tables must keep their rows and columns. Cloudflare's `toMarkdown` converts a PDF to one Markdown string. Its output has page structure only when the PDF is tagged (PDF/UA). Untagged PDFs come back as plain page text without reliable page boundaries (SRS 6.2.3).
 
 Sending a user's PDF to an outside parsing service would share private documents with a third party (C2; SRS 6.2.4).
 

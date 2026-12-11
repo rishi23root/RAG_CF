@@ -5,11 +5,11 @@
 
 ## Context
 
-The brief says a wrong answer is worse than no answer, and that every answer must show where it came from (C1). A model asked a question with no support in the documents will still write something plausible. Checking that after generation is not enough on its own: the model has already produced the wrong text, and it costs a model call either way.
+The project requirements say a wrong answer is worse than no answer, and that every answer must show where it came from (C1). A model asked a question with no support in the documents will still write something plausible. Checking that after generation is not enough on its own: the model has already produced the wrong text, and it costs a model call either way.
 
 ## Decision
 
-Retrieval ends with a deterministic gate, before any LLM call (`retrieveEvidence` and `decideEvidence` in `packages/rag`, with the service in `apps/api/src/services/retrieval.ts`).
+Retrieval ends with a deterministic gate, before any LLM call. `retrieveEvidence` is in `apps/api/src/services/retrieval.ts`; `decideEvidence` is in `packages/rag/src/gate/gate.ts`.
 
 1. The fused candidates (at most 24) are reranked with `RERANK_MODEL`. Sources with a rerank score at or above `RERANK_MIN` are kept, at most 8, best first.
 2. The decision is made in this order:
@@ -34,6 +34,6 @@ Rare terms (codes, numbers, capitalised words that are not sentence openers) get
 
 - The thresholds are not calibrated on real models. The eval run used fake models, and its threshold sweep was not eligible: unanswerable questions refused were 0.0% and no setting reached the 90% target. The defaults are unchanged. See `eval/report.md`. Calibration is the main open risk (README, risks).
 - Gate decisions depend on the rerank score range (0 to 1), which is assumed and not yet verified on the live model (ADR-018).
-- A question with a rare term that is spelled differently in the document is refused.
+- A question whose rare term appears in no chunk gets no keyword escape. It is refused only when its top score is below `T_REFUSE`. The escape is not consulted at or above `T_REFUSE`, so a strong top score is not refused for this reason.
 
 Related: ADR-018 (evidence gate rules), ADR-020 (answer stream and verifier), ADR-025 (golden-set evaluation).

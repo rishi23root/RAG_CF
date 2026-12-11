@@ -12,7 +12,7 @@ If the vector store decided ownership and the live version, a stale or misfiled 
 ## Decision
 
 - Each workspace is a Vectorize namespace: the query passes `namespace: ctx.workspaceId` (`apps/api/src/services/retrieval.ts`). The vector store is asked for candidates only.
-- Vectorize metadata holds `version_id`, `document_id` and `kind`, with string metadata indexes. It holds no chunk text (CLAUDE.md, rule 5).
+- Vectorize metadata holds `version_id`, `document_id`, `kind` and `page_start`. Metadata indexes exist for `version_id`, `document_id` and `kind` only (string type); `page_start` has none and is not used as a filter. It holds no chunk text (CLAUDE.md, rule 5).
 - Every candidate goes through `gateVectorCandidates` (`apps/api/src/db/repos/chunks.ts`) before use. In D1 the candidate's chunk must be in the same workspace. Its document must be `state = 'active'`. The chunk's `version_id` must equal `documents.active_version_id`. The document must be in the requested scope. The version's `embed_model` must match the current model. Candidates that fail are counted by reason and dropped (`not_found`, `deleting`, `superseded`, `out_of_scope`, `embed_model`).
 - Chunk text is loaded from D1 after the gate (`loadGatedChunks`), with the same workspace, active-version and scope checks. A candidate that changed between the two reads is counted as `changed` and dropped.
 

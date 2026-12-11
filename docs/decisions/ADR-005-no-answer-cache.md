@@ -5,7 +5,7 @@
 
 ## Context
 
-A cache of answers, or of any other derived content (chunks, embeddings, rerank scores, summaries), is one more copy of a user's document content. The brief asks that a deleted document is really gone (SRS 1.2, C2 and C6), and that answers never come from an old version (C3). Every cached copy would need to be found and purged on each delete, on each version activation, and on each chat redaction. SRS 1.4 lists answer caching as a non-goal for that reason.
+A cache of answers, or of any other derived content (chunks, embeddings, rerank scores, summaries), is one more copy of a user's document content. The project requirements ask that a deleted document is really gone (SRS 1.2, C2 and C6), and that answers never come from an old version (C3). Every cached copy would need to be found and purged on each delete, on each version activation, and on each chat redaction. SRS 1.4 lists answer caching as a non-goal for that reason.
 
 ## Decision
 

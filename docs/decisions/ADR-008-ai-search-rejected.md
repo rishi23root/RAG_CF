@@ -7,7 +7,7 @@
 
 Cloudflare offers AI Search (formerly AutoRAG), a managed retrieval product. It indexes a data source, chunks documents, runs hybrid search and provides ready-made UI snippets. Using it would be the quickest way to a working retrieval path.
 
-The brief forbids a ready-made "chat with your documents" product. SRS 1.4 records that AI Search was considered and rejected for this reason.
+The project requirements forbid a ready-made "chat with your documents" product. SRS 1.4 records that AI Search was considered and rejected for this reason.
 
 ## Decision
 
