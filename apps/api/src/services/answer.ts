@@ -1,7 +1,7 @@
 // Answers one question from the user's documents and reports progress as chat events (SRS 6.8, FR-33..42).
 // Nothing reaches the client that did not pass the evidence gate and the verifier.
 
-import type { ChatEvent, Citation } from "@docchat/shared";
+import { CitationSchema, type ChatEvent, type Citation } from "@docchat/shared";
 import {
   buildAnswerMessages,
   buildRewriteMessages,
@@ -51,6 +51,8 @@ const CLOSEST_PASSAGES = 3;
 /** Earlier messages the follow-up rewrite may read; the rewrite prompt itself keeps the last 8. */
 const HISTORY_MESSAGES = 8;
 const SNIPPET_CHARS = 300;
+/** The longest heading path a citation carries (CitationSchema headingPath max). */
+const HEADING_PATH_MAX = 300;
 
 /** A retrieved chunk with the title and version number that its citation shows. */
 interface Passage {
@@ -84,6 +86,16 @@ function snippetOf(text: string): string {
     .join("");
 }
 
+/**
+ * A heading path of at most 300 characters. A longer one keeps its end, the nearest heading, behind an ellipsis.
+ * The cut may split a surrogate pair, so a leading low surrogate is dropped.
+ */
+function headingPathOf(path: string): string {
+  if (path.length <= HEADING_PATH_MAX) return path;
+  const tail = path.slice(-(HEADING_PATH_MAX - 1)).replace(/^[\uDC00-\uDFFF]/, "");
+  return `…${tail}`;
+}
+
 function citationOf(passage: Passage, n: number): Citation {
   const { chunk, meta } = passage;
   return {
@@ -98,6 +110,14 @@ function citationOf(passage: Passage, n: number): Citation {
     kind: chunk.kind === "table" ? "table" : "text",
     snippet: snippetOf(chunk.text),
     source: chunk.kind === "ocr" ? "ocr" : "text",
+    // A web page's citation names the page and the section it sits under (FR-62). Uploads get neither field.
+    // A stored address the schema refuses is left out: the chat route rejects a whole citations event otherwise.
+    ...(meta.url && CitationSchema.shape.url.safeParse(meta.url).success
+      ? {
+          url: meta.url,
+          ...(chunk.headingPath ? { headingPath: headingPathOf(chunk.headingPath) } : {}),
+        }
+      : {}),
   };
 }
 
