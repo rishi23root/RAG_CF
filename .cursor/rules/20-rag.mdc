@@ -1,0 +1,27 @@
+---
+description: DocChat RAG package rules: pure TypeScript, grounded answers, the verifier, thresholds, tests. CLAUDE.md is the source.
+globs: packages/rag/**
+alwaysApply: false
+---
+
+# RAG rules (packages/rag)
+
+Source: `CLAUDE.md`. If this file and `CLAUDE.md` differ, `CLAUDE.md` wins.
+
+## Scope
+- `packages/rag` holds parse, chunk, retrieve, gate, verify and prompts.
+- It is pure TypeScript. Prompts live in `packages/rag/src/prompts/`.
+- Write Vitest unit tests for this package.
+
+## Grounded answers
+- Every factual sentence cites sources as [n].
+- Numbers and quotes must appear in the cited source.
+- Weak evidence gives a refusal without calling the answer model. A follow-up rewrite may call a model before the gate (see `docs/decisions/ADR-020-answer-stream-and-verifier.md`).
+- Do not loosen thresholds or the verifier to make a test pass. Report the failure instead.
+
+## Thresholds and models
+- Read thresholds and model ids from env vars: `T_REFUSE`, `T_ANSWER`, `RERANK_MIN`, `LLM_MODEL`, `EMBED_MODEL`, `RERANK_MODEL`.
+- Never hardcode them in logic.
+
+## Tests
+- Each change adds or updates tests that prove its acceptance criteria.
