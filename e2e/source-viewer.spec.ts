@@ -403,3 +403,50 @@ test("on a desktop Escape closes the side panel and focus returns to the chip", 
   await expect(dialog).toHaveCount(0);
   await expect(chip).toBeFocused();
 });
+
+test("a web page citation shows its address and heading in the chip, the source panel and a refusal", async ({
+  page,
+}) => {
+  await fakeStream(page);
+  await openChat(page, shared);
+  const doc = await upload(page, `web-${uniqueTag()}.txt`, "text/plain", Buffer.from("The monthly fee is 42 units."));
+  const chunkId = `web-${uniqueTag()}`;
+  seed(doc, [{ id: chunkId, kind: "text", pageStart: null, pageEnd: null, text: "The monthly fee is 42 units." }], 1);
+  const cite = {
+    documentId: doc.documentId,
+    versionId: doc.versionId,
+    versionNo: doc.versionNo,
+    title: "Pricing",
+    pageStart: null,
+    pageEnd: null,
+    chunkId,
+    kind: "text",
+    snippet: "The monthly fee is 42 units.",
+    url: "https://docs.example.com/pricing",
+    headingPath: "Guide > Pricing Schedule",
+  };
+
+  const chip = await answerWith(page, cite);
+  await chip.hover();
+  const preview = page.getByRole("group", { name: "Preview of source 1" });
+  await expect(preview.getByRole("link", { name: cite.url })).toBeVisible();
+  await expect(preview).toContainText(cite.headingPath);
+
+  await chip.click();
+  const dialog = page.getByRole("dialog", { name: "Pricing" });
+  await expect(dialog.getByRole("link", { name: cite.url })).toBeVisible();
+  await expect(dialog).toContainText(cite.headingPath);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+
+  await ask(page, "Is there a parking charge?", 2);
+  await push(
+    page,
+    citations(citation(1, cite)),
+    verdict({ status: "refused", content: "I couldn't find this in your documents." }),
+    done(),
+  );
+  const closest = page.getByRole("heading", { name: "Closest passages (not an answer)" }).locator("..");
+  await expect(closest.getByRole("link", { name: cite.url })).toBeVisible();
+  await expect(closest).toContainText(cite.headingPath);
+});

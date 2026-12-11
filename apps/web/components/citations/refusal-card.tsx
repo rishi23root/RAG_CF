@@ -1,6 +1,7 @@
 import type { Citation } from "@/components/chat/events";
 import { Card, CardContent } from "@/components/ui/card";
 import { pageLabel } from "./pages";
+import { WebSource } from "./web-source";
 
 export function RefusalCard({
   citations,
@@ -30,6 +31,7 @@ export function RefusalCard({
                   <p className="text-xs text-muted-foreground">
                     {[c.title, `v${c.versionNo}`, pageLabel(c)].filter(Boolean).join(" · ")}
                   </p>
+                  <WebSource citation={c} className="text-xs" />
                   <p className="whitespace-pre-wrap">{c.snippet}</p>
                 </li>
               ))}
