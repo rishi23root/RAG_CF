@@ -1,0 +1,6 @@
+/* On desktop the side panel takes its width from the page, so the chat sits beside it. */
+@media (min-width: 1024px) {
+  body:has(dialog[data-source-panel]:not(:modal)) {
+    padding-right: min(36rem, 45vw);
+  }
+}

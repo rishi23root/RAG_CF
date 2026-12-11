@@ -15,10 +15,11 @@
     "provision": "tsx scripts/provision.ts",
     "seed:demo": "tsx scripts/seed-demo.ts",
     "db:migrate:local": "wrangler d1 migrations apply DB --local -c wrangler.jsonc",
-    "db:migrate:remote": "wrangler d1 migrations apply DB --remote -c wrangler.jsonc",
+    "db:migrate:remote": "tsx scripts/require-cloudflare-env.ts && wrangler d1 migrations apply DB --remote -c wrangler.jsonc",
+    "smoke:ai": "tsx scripts/require-cloudflare-env.ts && pnpm preview",
     "cf:types": "wrangler types packages/shared/src/cloudflare-env.d.ts -c wrangler.jsonc --env-interface CloudflareEnv",
     "check:config": "tsx scripts/check-single-config.ts",
-    "typecheck": "pnpm -r run typecheck && tsc --noEmit -p apps/api/test/db/tsconfig.json",
+    "typecheck": "pnpm -r run typecheck && tsc --noEmit -p apps/api/test/db/tsconfig.json && tsc --noEmit -p scripts/tsconfig.json",
     "lint": "eslint .",
     "format": "prettier --write .",
     "test": "vitest run && vitest run -c apps/api/test/db/vitest.config.ts",
@@ -40,6 +41,7 @@
     "typescript": "6.0.3",
     "typescript-eslint": "8.75.0",
     "vitest": "5.1.2",
-    "wrangler": "4.172.1"
+    "wrangler": "4.172.1",
+    "zod": "4.6.7"
   }
 }
