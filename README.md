@@ -52,16 +52,16 @@ Nothing in this section has been run against Cloudflare yet. The steps describe 
 Before the first run:
 
 1. Run `pnpm i`.
-2. Log in with `pnpm exec wrangler login`, or export the token and the account id in your shell. Remote commands read them from the shell, not from `.dev.vars`.
+2. Log in with `pnpm exec wrangler login`. For the first deploy, export the token and the account id in your shell as well. Remote commands read them from the shell, not from `.dev.vars`.
    ```sh
    export CLOUDFLARE_API_TOKEN=<token>
    export CLOUDFLARE_ACCOUNT_ID=<account id>
    ```
-   The token needs these account permissions: Workers Scripts Edit, D1 Edit, Workers R2 Storage Edit, Vectorize Edit, Workers AI Read, Turnstile Edit.
+   The token needs these account permissions: Workers Scripts Edit, D1 Edit, Workers R2 Storage Edit, Vectorize Edit, Workers AI Read, Turnstile Edit. The account id is shown by `pnpm exec wrangler whoami`, or on the dashboard's account home.
 3. Install gitleaks 8.30.1 and put it on PATH. The deploy scans the files git would commit with it: tracked files, and untracked files that are not ignored. Build output and `.dev.vars` are not scanned.
 4. Store the Better Auth secret once: `pnpm exec wrangler secret put BETTER_AUTH_SECRET -c wrangler.jsonc`. This also creates the Worker. The Turnstile secret is stored by the provisioning step, not by you.
 
-On the first deploy, `wrangler login` alone is not enough. While `wrangler.jsonc` still holds Cloudflare's public Turnstile test site key, the deploy stops unless `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are exported, because provisioning needs them to create the widget. Once the widget's site key is in `wrangler.jsonc`, later runs need only `wrangler login`.
+On the first deploy, `wrangler login` alone is not enough: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` must be exported (step 2), so provisioning can create the real Turnstile widget. Public sign-up must never run on Cloudflare's test keys, so the deploy stops while `wrangler.jsonc` still holds the test site key and the two variables are unset. Once the widget's site key is in `wrangler.jsonc`, later runs need only `wrangler login`.
 
 Then deploy:
 
