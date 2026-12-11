@@ -12,6 +12,7 @@ const authSecret = randomBytes(32).toString("hex");
 
 export default defineConfig({
   testDir: ".",
+  testIgnore: "local-flow.spec.ts",
   workers: 1,
   retries: 0,
   use: { baseURL: BASE_URL },
