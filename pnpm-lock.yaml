@@ -197,6 +197,9 @@ importers:
       '@types/pdfkit':
         specifier: 0.17.7
         version: 0.17.7
+      better-auth:
+        specifier: 1.7.30
+        version: 1.7.30(next@16.5.1(@playwright/test@1.65.2)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(vitest@5.1.2(@types/node@26.6.11)(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)))
       eslint:
         specifier: 10.16.0
         version: 10.16.0(jiti@2.7.0)(supports-color@10.2.2)
@@ -371,7 +374,7 @@ importers:
         version: link:../shared
       unpdf:
         specifier: 3.0.0
-        version: 3.0.0
+        version: 3.0.0(@napi-rs/canvas@1.2.1)(pdfjs-dist@6.5.438)
     devDependencies:
       '@types/node':
         specifier: 26.6.11
@@ -9234,7 +9237,10 @@ snapshots:
       unist-util-is: 6.0.1
       unist-util-visit-parents: 6.1.0
 
-  unpdf@3.0.0: {}
+  unpdf@3.0.0(@napi-rs/canvas@1.2.1)(pdfjs-dist@6.5.438):
+    optionalDependencies:
+      '@napi-rs/canvas': 1.2.1
+      pdfjs-dist: 6.5.438
 
   unpipe@1.0.0: {}
 

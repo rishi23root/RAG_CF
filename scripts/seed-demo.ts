@@ -1,0 +1,228 @@
+// `pnpm seed:demo [--url <origin>] [--persist-to <dir>]`: creates the shared demo account and loads the sample corpus in
+// demo/corpus into it. Idempotent: a second run finds every document present and adds nothing. Needs DEMO_SEED_EMAIL and
+// DEMO_SEED_PASSWORD. Nothing it prints contains the email, the password, a hash, a cookie or document text.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parseArgs } from "node:util";
+import { hashPassword } from "better-auth/crypto";
+import { z } from "zod";
+import { newId } from "../apps/api/src/lib/ids";
+import { PROCESSING_STATUSES } from "../packages/shared/src/api";
+import {
+  ApiCallError,
+  createClient,
+  demoCredentials,
+  READY_TIMEOUT_MS,
+  type AppClient,
+  type FetchLike,
+  type SleepLike,
+} from "./infra/app-client";
+import type { Env } from "./infra/credentials";
+import { isEntryPoint, run as realRun, wrangler, type Runner } from "./infra/run";
+
+const DEFAULT_URL = "http://localhost:8787";
+// The hosts `pnpm dev` serves: their database is the local one that `pnpm dev` migrates (see scripts/dev.ts).
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+const DEFAULT_PERSIST = ".wrangler/state";
+const CORPUS_DIR = fileURLToPath(new URL("../demo/corpus", import.meta.url));
+
+const manifestSchema = z.array(
+  z.object({
+    upload: z.string().regex(/^[\w.-]+$/),
+    versions: z.array(z.string().regex(/^[\w.-]+$/)).min(1),
+  }),
+);
+
+export interface SeedDeps {
+  env: Env;
+  run: Runner;
+  fetch: FetchLike;
+  sleep?: SleepLike;
+  log: (line: string) => void;
+  /** Where demo/corpus lives. Tests point it at fixtures. */
+  corpusDir: string;
+  /** Parent of the per-statement temporary folders. */
+  tmpRoot: string;
+}
+
+/** Runs the seed and returns the process exit code. Errors become a message and exit 1, never a stack trace. */
+export async function seedDemo(args: string[], deps: SeedDeps): Promise<number> {
+  try {
+    return await seed(args, deps);
+  } catch (error) {
+    deps.log(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
+}
+
+async function seed(args: string[], deps: SeedDeps): Promise<number> {
+  const { log } = deps;
+  // pnpm may pass a leading "--" through; parseArgs would otherwise end option parsing there.
+  const { values } = parseArgs({
+    args: args[0] === "--" ? args.slice(1) : args,
+    options: { url: { type: "string" }, "persist-to": { type: "string" } },
+    strict: true,
+  });
+  const url = new URL(values.url ?? DEFAULT_URL);
+  if (url.protocol !== "http:" && url.protocol !== "https:")
+    throw new Error("--url must be an http or https origin");
+  const origin = url.origin;
+  const { email, password } = demoCredentials(deps.env);
+  const manifest = manifestSchema.parse(
+    JSON.parse(readFileSync(join(deps.corpusDir, "manifest.json"), "utf8")),
+  );
+
+  const local = LOCAL_HOSTS.includes(url.hostname);
+  const target = local
+    ? ["--local", "--env", "dev", "--persist-to", values["persist-to"] ?? DEFAULT_PERSIST]
+    : ["--remote"];
+  /** Runs SQL from a file in a fresh folder, so the statements (which hold the hash) never reach a command line. */
+  async function execute(sql: string): Promise<string> {
+    const dir = mkdtempSync(join(deps.tmpRoot, "docchat-seed-"));
+    try {
+      const file = join(dir, "statements.sql");
+      writeFileSync(file, sql, { mode: 0o600 });
+      return await wrangler(deps.run, ["d1", "execute", "DB", ...target, "--json", "--file", file]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  const found = z
+    .array(
+      z.object({ results: z.array(z.object({ id: z.string(), is_demo: z.number().nullable() })) }),
+    )
+    .parse(
+      JSON.parse(
+        await execute(`SELECT id, is_demo FROM "user" WHERE email = '${sqlText(email)}';`),
+      ),
+    )
+    .flatMap((statement) => statement.results)[0];
+
+  if (!found) {
+    const userId = newId();
+    const accountId = newId();
+    const now = new Date().toISOString(); // Better Auth writes dates as ISO-8601 text on SQLite (factory.mjs)
+    const hash = await hashPassword(password);
+    await execute(
+      [
+        `INSERT INTO "user" ("id", "name", "email", "emailVerified", "image", "createdAt", "updatedAt", "is_demo") VALUES ('${userId}', 'Demo', '${sqlText(email)}', 0, NULL, '${now}', '${now}', 1);`,
+        `INSERT INTO "account" ("id", "accountId", "providerId", "userId", "password", "createdAt", "updatedAt") VALUES ('${accountId}', '${userId}', 'credential', '${userId}', '${sqlText(hash)}', '${now}', '${now}');`,
+      ].join("\n"),
+    );
+  } else if (found.is_demo !== 1) {
+    // An account that already existed keeps its password: only the flag changes.
+    await execute(`UPDATE "user" SET is_demo = 1 WHERE id = '${sqlText(found.id)}';`);
+  }
+
+  const client = createClient(origin, deps.fetch, deps.sleep);
+  try {
+    await client.signIn(email, password);
+  } catch (error) {
+    if (error instanceof ApiCallError && error.step === "sign-in") {
+      log(
+        `Sign-in as the demo account failed (HTTP ${error.status}). If the account already existed, DEMO_SEED_PASSWORD must be its password.`,
+      );
+      return 1;
+    }
+    throw error;
+  }
+
+  const failed = await loadCorpus(client, manifest, deps.corpusDir, log);
+  if (failed > 0) {
+    log(
+      `${failed} document(s) failed to process. Fix them, or delete them in the app, then run the seed again.`,
+    );
+    return 1;
+  }
+  log(`Demo account ready with ${manifest.length} documents.`);
+  return 0;
+}
+
+type ManifestEntry = z.infer<typeof manifestSchema>[number];
+
+/** Brings every manifest entry to its full version count. Returns how many documents have failed. */
+async function loadCorpus(
+  client: AppClient,
+  manifest: ManifestEntry[],
+  corpusDir: string,
+  log: (line: string) => void,
+): Promise<number> {
+  const documents = await client.listDocuments();
+  let failed = 0;
+  for (const entry of manifest) {
+    const bytesOf = (name: string) => new Uint8Array(readFileSync(join(corpusDir, name)));
+    const existing = documents.find((document) => document.filename === entry.upload);
+
+    if (!existing) {
+      const first = await client.upload(entry.upload, bytesOf(entry.versions[0] ?? ""));
+      await client.waitForActiveVersion(first.documentId, first.versionNo, READY_TIMEOUT_MS);
+      const latest = await addVersions(client, entry, first.documentId, 1, bytesOf);
+      log(`${entry.upload}: ${latest === 1 ? "created" : `created, then updated to v${latest}`}`);
+      continue;
+    }
+
+    if (existing.status === "failed") {
+      const detail = await client.getDocument(existing.id);
+      const version = detail.versions.find((v) => v.versionNo === existing.versionNo);
+      log(`${entry.upload}: failed (error code ${version?.errorCode ?? "unknown"})`);
+      failed += 1;
+      continue;
+    }
+    if (PROCESSING_STATUSES.some((status) => status === existing.status)) {
+      // A run that was interrupted: wait for its version rather than adding another on top.
+      await client.waitForActiveVersion(existing.id, existing.versionNo, READY_TIMEOUT_MS);
+    }
+    if (existing.versionNo >= entry.versions.length) {
+      log(`${entry.upload}: already present`);
+      continue;
+    }
+    const latest = await addVersions(client, entry, existing.id, existing.versionNo, bytesOf);
+    log(`${entry.upload}: updated to v${latest}`);
+  }
+  return failed;
+}
+
+/**
+ * Uploads the versions after `haveVersion` as replacements of one document, in order, waiting for each to be ready.
+ * Returns the last version number.
+ */
+async function addVersions(
+  client: AppClient,
+  entry: ManifestEntry,
+  documentId: string,
+  haveVersion: number,
+  bytesOf: (name: string) => Uint8Array,
+): Promise<number> {
+  let latest = haveVersion;
+  for (const name of entry.versions.slice(haveVersion)) {
+    const next = latest + 1;
+    const uploaded = await client.upload(entry.upload, bytesOf(name), { replaceId: documentId });
+    if (uploaded.versionNo !== next) {
+      throw new Error(
+        `${entry.upload} was stored as version ${uploaded.versionNo}, expected ${next}`,
+      );
+    }
+    await client.waitForActiveVersion(documentId, next, READY_TIMEOUT_MS);
+    latest = next;
+  }
+  return latest;
+}
+
+/** Escapes a value for a single-quoted SQL string literal. */
+function sqlText(value: string): string {
+  return value.replaceAll("'", "''");
+}
+
+if (isEntryPoint(import.meta.url)) {
+  process.exitCode = await seedDemo(process.argv.slice(2), {
+    env: process.env,
+    run: realRun,
+    fetch,
+    log: (line) => console.log(line),
+    corpusDir: CORPUS_DIR,
+    tmpRoot: tmpdir(),
+  });
+}
