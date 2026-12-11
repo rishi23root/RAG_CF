@@ -6,6 +6,7 @@ import nextHandler from "./.open-next/worker.js";
 import { createApp } from "../api/src/app";
 import { toFetchHandler } from "../api/src/lib/node-bridge";
 import { scheduled } from "../api/src/scheduled";
+import { withSecurityHeaders } from "../api/src/lib/security-headers";
 
 const expressHandler = toFetchHandler(createApp());
 
@@ -13,9 +14,9 @@ export default {
   async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
     if (pathname === "/api" || pathname.startsWith("/api/")) {
-      return expressHandler(request, env, ctx);
+      return withSecurityHeaders(await expressHandler(request, env, ctx));
     }
-    return nextHandler.fetch(request, env, ctx);
+    return withSecurityHeaders(await nextHandler.fetch(request, env, ctx));
   },
   scheduled,
 } satisfies ExportedHandler<CloudflareEnv>;

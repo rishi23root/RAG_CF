@@ -397,14 +397,28 @@ describe("runner", () => {
 });
 
 describe("deploy", () => {
-  async function runDeploy(databases: string[], env: Record<string, string | undefined> = ENV) {
+  const DEPLOY_ENV = { ...ENV, APP_URL: "https://docchat.example.com" };
+  const DEPLOY_VAR = w("deploy --var APP_URL:https://docchat.example.com");
+  const APP_URL_MESSAGE = "Set APP_URL to the public https URL of the deployment";
+  const FAKES_MESSAGE = "DOCCHAT_LOCAL_FAKES must not be set in wrangler.jsonc";
+
+  async function runDeploy(
+    databases: string[],
+    env: Record<string, string | undefined> = DEPLOY_ENV,
+    config = configText(),
+  ) {
     const calls: string[] = [];
     const logs: string[] = [];
     const runner: Runner = async (command, args) => {
       calls.push([command, ...args].join(" "));
       return args.includes("list") ? JSON.stringify(databases.map((name) => ({ name }))) : "";
     };
-    const code = await deploy({ env, run: runner, log: (message) => void logs.push(message) });
+    const code = await deploy({
+      env,
+      run: runner,
+      readConfig: () => config,
+      log: (message) => void logs.push(message),
+    });
     expect([...calls, ...logs].join("\n")).not.toContain(TOKEN);
     return { code, calls, output: logs.join("\n") };
   }
@@ -416,7 +430,7 @@ describe("deploy", () => {
       "pnpm build",
       w("d1 list --json"),
       w("d1 migrations apply DB --remote"),
-      w("deploy"),
+      DEPLOY_VAR,
     ]);
   });
 
@@ -425,7 +439,7 @@ describe("deploy", () => {
     expect(result.calls).toEqual([
       "pnpm build",
       w("d1 list --json"),
-      w("deploy"),
+      DEPLOY_VAR,
       w("d1 migrations apply DB --remote"),
     ]);
   });
@@ -434,6 +448,68 @@ describe("deploy", () => {
     const result = await runDeploy([], {});
     expect(result.code).toBe(1);
     expect(result.output).toContain("CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID");
+    expect(result.calls).toEqual([]);
+  });
+
+  it("refuses to deploy without APP_URL", async () => {
+    const result = await runDeploy(["docchat"], ENV);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain(APP_URL_MESSAGE);
+    expect(result.calls).toEqual([]);
+  });
+
+  it.each([
+    "",
+    "not a url",
+    "http://docchat.example.com",
+    "https://localhost:8787",
+    "https://app.localhost",
+    "https://127.0.0.1",
+    "https://127.0.0.2",
+    "https://0.0.0.0",
+    "https://[::1]",
+  ])("refuses a non-public APP_URL (%j) before running anything", async (appUrl) => {
+    const result = await runDeploy(["docchat"], { ...DEPLOY_ENV, APP_URL: appUrl });
+    expect(result.code).toBe(1);
+    expect(result.output).toContain(APP_URL_MESSAGE);
+    expect(result.calls).toEqual([]);
+  });
+
+  it("deploys with the normalised origin of an APP_URL with a trailing slash", async () => {
+    const result = await runDeploy(["docchat"], {
+      ...DEPLOY_ENV,
+      APP_URL: "https://docchat.example.com/",
+    });
+    expect(result.code).toBe(0);
+    expect(result.calls).toContain(DEPLOY_VAR);
+  });
+
+  it("refuses DOCCHAT_LOCAL_FAKES in the top-level vars", async () => {
+    const config = configText().replace(
+      '"vars": {',
+      '"vars": {\n    "DOCCHAT_LOCAL_FAKES": "1",',
+    );
+    const result = await runDeploy(["docchat"], DEPLOY_ENV, config);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain(FAKES_MESSAGE);
+    expect(result.calls).toEqual([]);
+  });
+
+  it("refuses DOCCHAT_LOCAL_FAKES in an environment's vars, whatever its value", async () => {
+    const config = configText().replace(
+      '"name"',
+      '"env": { "dev": { "vars": { "DOCCHAT_LOCAL_FAKES": "0" } } },\n  "name"',
+    );
+    const result = await runDeploy(["docchat"], DEPLOY_ENV, config);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain(FAKES_MESSAGE);
+    expect(result.calls).toEqual([]);
+  });
+
+  it("refuses a wrangler.jsonc that does not parse", async () => {
+    const result = await runDeploy(["docchat"], DEPLOY_ENV, '{ "name" "docchat" }');
+    expect(result.code).toBe(1);
+    expect(result.output).toContain("wrangler.jsonc could not be parsed");
     expect(result.calls).toEqual([]);
   });
 });

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Blocks a commit that stages a secret. Opt in once per clone with: pnpm hooks:install (ADR-028).
+set -eu
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "pre-commit: gitleaks is not on PATH. Install gitleaks 8.30.1 (https://github.com/gitleaks/gitleaks), then commit again." >&2
+  exit 1
+fi
+
+exec gitleaks git --pre-commit --staged --redact --no-banner

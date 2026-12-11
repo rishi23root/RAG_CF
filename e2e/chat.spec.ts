@@ -58,7 +58,7 @@ test("asks, streams the answer with its stages, and previews a citation", async 
 
   await push(page, token("20 and is paid monthly [1]."), citations(citation(1)));
   // Focus shows the preview; a click opens the source panel instead (see source-viewer.spec.ts).
-  const chip = page.getByRole("button", { name: "Source 1: Handbook" });
+  const chip = page.getByRole("button", { name: "Source 1: Handbook, version 3" });
   await chip.focus();
   const preview = page.getByRole("group", { name: "Preview of source 1" });
   await expect(preview).toBeVisible();
@@ -128,7 +128,9 @@ test("a partial answer marks only the listed sentences", async ({ page }) => {
   // A second `answering` stage means the answer is regenerated: draft and sources are dropped.
   await push(page, status("answering"), token("The fee is 20 [1]. The sky is green."));
   await expect(log(page).getByText("First attempt")).toHaveCount(0);
-  await expect(log(page).getByRole("button", { name: "Source 1: Handbook" })).toHaveCount(0);
+  await expect(
+    log(page).getByRole("button", { name: "Source 1: Handbook, version 3" }),
+  ).toHaveCount(0);
   await push(
     page,
     citations(citation(1)),
@@ -156,7 +158,9 @@ test("a partial answer marks only the listed sentences", async ({ page }) => {
   await expect(second.getByText("Draft text.")).toHaveCount(0);
   const marked = second.getByTitle("not verified");
   await expect(marked).toHaveText(["not verified: Beta", " may not."]);
-  await expect(second.getByRole("button", { name: "Source 1: Handbook" })).toHaveCount(2);
+  await expect(second.getByRole("button", { name: "Source 1: Handbook, version 3" })).toHaveCount(
+    2,
+  );
 });
 
 test("markup in an answer is not executed and shows no image or link", async ({ page }) => {
@@ -332,7 +336,7 @@ test("ask, scope and citation chips work with the keyboard only", async ({ page 
     done(),
   );
 
-  const chip = page.getByRole("button", { name: "Source 1: Handbook" });
+  const chip = page.getByRole("button", { name: "Source 1: Handbook, version 3" });
   await expect(chip).toBeVisible();
   await tabTo(page, chip, "Shift+Tab");
   const preview = page.getByRole("group", { name: "Preview of source 1" });
@@ -394,7 +398,9 @@ test("history renders, and a conversation can be renamed and deleted", async ({ 
     log(page).getByRole("heading", { name: "Closest passages (not an answer)" }),
   ).toBeVisible();
   await expect(log(page).getByRole("listitem")).toHaveCount(3);
-  await expect(log(page).getByRole("button", { name: "Source 1: Handbook" })).toBeVisible();
+  await expect(
+    log(page).getByRole("button", { name: "Source 1: Handbook, version 3" }),
+  ).toBeVisible();
   await expect(log(page).getByText("Supported", { exact: true })).toHaveCount(1);
   // The saved wording survives a reload (FR-41).
   await expect(

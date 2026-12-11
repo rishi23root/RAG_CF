@@ -1,8 +1,12 @@
 import {
   ApiErrorSchema,
+  DocumentDetailSchema,
   DocumentListResponseSchema,
+  ReindexResponseSchema,
   UploadResponseSchema,
+  type DocumentDetail,
   type DocumentSummary,
+  type ReindexResponse,
   type UploadResponse,
 } from "@docchat/shared";
 
@@ -50,6 +54,18 @@ export async function listDocuments(): Promise<DocumentSummary[]> {
   const res = await send("/api/documents", { cache: "no-store" });
   if (!res.ok) throw await failureOf(res);
   return DocumentListResponseSchema.parse(await res.json()).items;
+}
+
+export async function getDocumentDetail(id: string): Promise<DocumentDetail> {
+  const res = await send(`/api/documents/${encodeURIComponent(id)}`, { cache: "no-store" });
+  if (!res.ok) throw await failureOf(res);
+  return DocumentDetailSchema.parse(await res.json());
+}
+
+export async function reindexDocument(id: string): Promise<ReindexResponse> {
+  const res = await send(`/api/documents/${encodeURIComponent(id)}/reindex`, { method: "POST" });
+  if (!res.ok) throw await failureOf(res);
+  return ReindexResponseSchema.parse(await res.json());
 }
 
 export async function uploadDocument(
