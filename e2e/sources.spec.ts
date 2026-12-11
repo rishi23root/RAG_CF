@@ -173,6 +173,7 @@ test("sync status, sync now, delete and receipts work without a reload (mocked, 
 
   await addUrl(page, PAGE_URL);
   const item = card(page, NAME);
+  await expect(item.locator('[data-slot="card"]')).toHaveCount(1);
   await expect(item.getByText("Syncing", { exact: true })).toBeVisible();
   remote[0]!.status = "idle";
   remote[0]!.lastSyncedAt = T1;
@@ -246,6 +247,157 @@ test("a failed delete that hid the source on the server shows it gone once the d
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
   await expect(item).toHaveCount(0);
+});
+
+const SLOW_NAME = "example.net/slow-delete";
+
+test("the delete button reads Deleting… while its request runs", async ({ page }) => {
+  let release: () => void = () => undefined;
+  const gate = new Promise<void>((resolve) => {
+    release = () => resolve();
+  });
+  const remote: FakeSource[] = [
+    {
+      id: "01SOURCESLOWAAAAAAAAAAAAAA",
+      url: "https://example.net/slow-delete",
+      name: SLOW_NAME,
+      status: "idle",
+      documentCount: 0,
+      lastSyncedAt: null,
+    },
+  ];
+  await page.route("**/api/sources**", async (route) => {
+    if (route.request().method() === "DELETE") await gate;
+    return handleSources(route, remote, []);
+  });
+  await openSources(page, userA);
+
+  const item = card(page, SLOW_NAME);
+  await item.getByRole("button", { name: `Delete ${SLOW_NAME}` }).click();
+  const dialog = page.getByRole("dialog", { name: `Delete ${SLOW_NAME}?` });
+  await dialog.getByRole("button", { name: "Delete source" }).click();
+  await expect(dialog.getByRole("button", { name: "Deleting…" })).toBeVisible();
+
+  release();
+  await expect(dialog).toBeHidden();
+  await expect(item).toHaveCount(0);
+});
+
+test("the add dialog checks the URL before it sends anything", async ({ page }) => {
+  let posts = 0;
+  const remote: FakeSource[] = [];
+  await page.route("**/api/sources**", (route) => {
+    if (route.request().method() !== "POST") return handleSources(route, remote, []);
+    // Counted and refused like the server, so a request that gets through shows up as a count, not a crash.
+    posts += 1;
+    return route.fulfill({
+      status: 400,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: {
+          code: "VALIDATION",
+          message: "url: Too small: expected string to have >=1 characters",
+          requestId: "r",
+        },
+      }),
+    });
+  });
+  await openSources(page, userA);
+
+  await addButton(page).click();
+  const dialog = addDialog(page);
+  await dialog.getByRole("button", { name: "Add source", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Enter a page URL.");
+
+  await dialog.getByLabel("Page URL").fill(`https://example.com/${"a".repeat(3000)}`);
+  await dialog.getByRole("button", { name: "Add source", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText(
+    "This address is too long. Use a shorter one.",
+  );
+  expect(posts).toBe(0);
+});
+
+test("a failed Sync now refreshes the list, so a source gone on the server disappears", async ({
+  page,
+}) => {
+  const NAME = "example.net/gone";
+  const remote: FakeSource[] = [
+    {
+      id: "01SOURCEGONEAAAAAAAAAAAAAA",
+      url: "https://example.net/gone",
+      name: NAME,
+      status: "idle",
+      documentCount: 0,
+      lastSyncedAt: null,
+    },
+  ];
+  // The server removes the source and answers the sync with 404.
+  await page.route("**/api/sources**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (route.request().method() === "POST" && path.endsWith("/sync")) {
+      remote.length = 0;
+      return route.fulfill({
+        status: 404,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: { code: "NOT_FOUND", message: "Source not found.", requestId: "r" },
+        }),
+      });
+    }
+    return handleSources(route, remote, []);
+  });
+  await openSources(page, userA);
+
+  const item = card(page, NAME);
+  await expect(item).toBeVisible();
+  await item.getByRole("button", { name: `Sync ${NAME} now` }).click();
+  await expect(item).toHaveCount(0);
+});
+
+test("a failed receipt is polled until it is verified", async ({ page }) => {
+  const NAME = "example.net/receipt";
+  const remote: FakeSource[] = [
+    {
+      id: "01SOURCERECEIPTAAAAAAAAAAA",
+      url: "https://example.net/receipt",
+      name: NAME,
+      status: "idle",
+      documentCount: 1,
+      lastSyncedAt: null,
+    },
+  ];
+  await page.route("**/api/sources**", (route) =>
+    handleSources(route, remote, [{ id: "01RECEIPTRETRYAAAAAAAAAAAA" }]),
+  );
+  let reads = 0;
+  // The first read is failed; every read after it is verified.
+  await page.route("**/api/receipts/**", (route) => {
+    reads += 1;
+    const failed = reads === 1;
+    return route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        id: "01RECEIPTRETRYAAAAAAAAAAAA",
+        targetType: "source",
+        targetId: "01SOURCERECEIPTAAAAAAAAAAA",
+        status: failed ? "failed" : "verified",
+        counts: null,
+        startedAt: Date.now(),
+        verifiedAt: failed ? null : Date.now(),
+        summary: failed
+          ? "Deletion could not be verified yet. It will be retried."
+          : "Deleted and verified: 1 vector.",
+      }),
+    });
+  });
+  await openSources(page, userA);
+
+  const item = card(page, NAME);
+  await item.getByRole("button", { name: `Delete ${NAME}` }).click();
+  const dialog = page.getByRole("dialog", { name: `Delete ${NAME}?` });
+  await dialog.getByRole("button", { name: "Delete source" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Deleted and verified: 1 vector.")).toBeVisible({ timeout: 20_000 });
 });
 
 interface FakeSource {

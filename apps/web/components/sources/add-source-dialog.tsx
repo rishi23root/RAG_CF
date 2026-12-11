@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { CreateSourceRequestSchema } from "@docchat/shared";
 import { messageOf } from "@/components/chat/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -44,10 +45,18 @@ export function AddSourceDialog({ open, onClose, onAdded }: AddSourceDialogProps
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
+    // The same rule the server applies, checked first, so a bad URL is never sent and the message is readable.
+    const trimmed = url.trim();
+    if (!CreateSourceRequestSchema.safeParse({ type: "url", url: trimmed }).success) {
+      setError(
+        trimmed === "" ? "Enter a page URL." : "This address is too long. Use a shorter one.",
+      );
+      return;
+    }
     setPending(true);
     setError(null);
     try {
-      await addUrlSource(url.trim());
+      await addUrlSource(trimmed);
       ref.current?.close();
       onAdded();
     } catch (err) {

@@ -97,7 +97,7 @@ export function DeleteSourceDialog({ open, source, onClose, onDeleted }: DeleteS
           className="aria-disabled:opacity-50"
           onClick={() => void confirm()}
         >
-          Delete source
+          {pending ? "Deleting…" : "Delete source"}
         </Button>
       </div>
     </dialog>

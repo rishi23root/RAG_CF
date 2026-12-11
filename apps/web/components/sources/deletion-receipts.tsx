@@ -3,7 +3,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { DeletionReceipt } from "@docchat/shared";
 import { getReceipt } from "./api";
-import { POLL_MS } from "./format";
+import { Card } from "@/components/ui/card";
+import { FAILED_RECEIPT_POLL_MS, POLL_MS } from "./format";
 
 export interface DeletedSource {
   key: number;
@@ -39,19 +40,21 @@ export function DeletionReceipts({ deleted, focusToken }: DeletionReceiptsProps)
       </h2>
       <ul className="flex flex-col gap-3">
         {deleted.map((item) => (
-          <li key={item.key} className="rounded-xl border p-4 text-sm">
-            <p className="font-medium break-words">{item.name}</p>
-            {item.receiptIds.length === 0 ? (
-              <p className="mt-1 text-muted-foreground">
-                The source was deleted. It had no documents, so there is no receipt.
-              </p>
-            ) : (
-              <ul className="mt-2 flex flex-col gap-2">
-                {item.receiptIds.map((id) => (
-                  <ReceiptLine key={id} id={id} />
-                ))}
-              </ul>
-            )}
+          <li key={item.key}>
+            <Card className="gap-2 p-4 text-sm shadow-none">
+              <p className="font-medium break-words">{item.name}</p>
+              {item.receiptIds.length === 0 ? (
+                <p className="text-muted-foreground">
+                  The source was deleted. It had no documents, so there is no receipt.
+                </p>
+              ) : (
+                <ul className="flex flex-col gap-2">
+                  {item.receiptIds.map((id) => (
+                    <ReceiptLine key={id} id={id} />
+                  ))}
+                </ul>
+              )}
+            </Card>
           </li>
         ))}
       </ul>
@@ -59,7 +62,10 @@ export function DeletionReceipts({ deleted, focusToken }: DeletionReceiptsProps)
   );
 }
 
-/** One receipt. It polls while it is not loaded or still running; a failed fetch is retried on the next tick. */
+/**
+ * One receipt. It polls until it is verified: every 2 s while it is not loaded or running, every 10 s
+ * while it is failed (the server will retry it), and after a failed fetch on the 2 s tick.
+ */
 function ReceiptLine({ id }: { id: string }) {
   const [receipt, setReceipt] = useState<DeletionReceipt | null>(null);
 
@@ -68,15 +74,17 @@ function ReceiptLine({ id }: { id: string }) {
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     async function load() {
+      let delay = POLL_MS;
       try {
         const next = await getReceipt(id);
         if (cancelled) return;
         setReceipt(next);
-        if (next.status !== "running") return;
+        if (next.status === "verified") return;
+        if (next.status === "failed") delay = FAILED_RECEIPT_POLL_MS;
       } catch {
         if (cancelled) return;
       }
-      timer = setTimeout(() => void load(), POLL_MS);
+      timer = setTimeout(() => void load(), delay);
     }
 
     void load();

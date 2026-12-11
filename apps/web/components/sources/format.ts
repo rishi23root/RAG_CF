@@ -1,6 +1,8 @@
 import type { Source } from "@docchat/shared";
 
 export const POLL_MS = 2000;
+/** A failed receipt is retried less often: the server has said it will be retried, not that it is done. */
+export const FAILED_RECEIPT_POLL_MS = 10_000;
 
 export const TYPE_LABEL: Record<Source["type"], string> = {
   upload: "Upload",

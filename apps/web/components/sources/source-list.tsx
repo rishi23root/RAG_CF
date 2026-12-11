@@ -5,6 +5,7 @@ import type { Source } from "@docchat/shared";
 import { messageOf } from "@/components/chat/api";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { AddSourceDialog } from "./add-source-dialog";
 import { listSources, syncSource } from "./api";
 import { DeleteSourceDialog } from "./delete-source-dialog";
@@ -84,6 +85,8 @@ export function SourceList() {
         ...state,
         [source.id]: { pending: false, error: messageOf(err) },
       }));
+      // The failure may mean the source is gone (a 404), so reload the list to show its current state.
+      await refresh();
     }
   }
 
@@ -187,72 +190,74 @@ function SourceCard({ source, sync, onSync, onDelete }: SourceCardProps) {
   const busy = source.status === "syncing" || sync?.pending === true;
 
   return (
-    <li className="flex flex-col gap-4 rounded-xl border p-4">
-      <div className="flex flex-col gap-1">
-        <h2 className="text-base font-semibold break-words">{source.name}</h2>
-        <p className="text-sm text-muted-foreground">{TYPE_LABEL[source.type]}</p>
-      </div>
-
-      <dl className="flex flex-col gap-2 text-sm">
-        <Row label="Target">
-          {isUpload ? "Files you upload" : <span className="break-all">{source.url ?? "—"}</span>}
-        </Row>
-        <Row label="Documents">{documentsText(source.documentCount)}</Row>
-        <Row label="Status">
-          <span aria-live="polite">{STATUS_LABEL[source.status]}</span>
-        </Row>
-        {!isUpload && (
-          <Row label="Last sync">
-            {source.lastSyncedAt === null ? (
-              "Never synced"
-            ) : (
-              <time dateTime={new Date(source.lastSyncedAt).toISOString()}>
-                {new Date(source.lastSyncedAt).toLocaleString()}
-              </time>
-            )}
-          </Row>
-        )}
-      </dl>
-
-      {source.lastError && (
-        <p id={`source-error-${source.id}`} className="text-sm break-words text-destructive">
-          {source.lastError}
-        </p>
-      )}
-
-      {sync?.error && (
-        <Alert variant="destructive">
-          <AlertDescription>{sync.error}</AlertDescription>
-        </Alert>
-      )}
-
-      {!isUpload && (
-        <div className="flex flex-wrap gap-2">
-          {/* aria-disabled, not disabled: a disabled button drops focus to the page body. */}
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-disabled={busy || undefined}
-            className="aria-disabled:opacity-50"
-            aria-label={`Sync ${source.name} now`}
-            onClick={() => {
-              if (!busy) onSync();
-            }}
-          >
-            Sync now
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-label={`Delete ${source.name}`}
-            onClick={onDelete}
-          >
-            Delete
-          </Button>
+    <li>
+      <Card className="gap-4 p-4 shadow-none">
+        <div className="flex flex-col gap-1">
+          <h2 className="text-base font-semibold break-words">{source.name}</h2>
+          <p className="text-sm text-muted-foreground">{TYPE_LABEL[source.type]}</p>
         </div>
-      )}
+
+        <dl className="flex flex-col gap-2 text-sm">
+          <Row label="Target">
+            {isUpload ? "Files you upload" : <span className="break-all">{source.url ?? "—"}</span>}
+          </Row>
+          <Row label="Documents">{documentsText(source.documentCount)}</Row>
+          <Row label="Status">
+            <span aria-live="polite">{STATUS_LABEL[source.status]}</span>
+          </Row>
+          {!isUpload && (
+            <Row label="Last sync">
+              {source.lastSyncedAt === null ? (
+                "Never synced"
+              ) : (
+                <time dateTime={new Date(source.lastSyncedAt).toISOString()}>
+                  {new Date(source.lastSyncedAt).toLocaleString()}
+                </time>
+              )}
+            </Row>
+          )}
+        </dl>
+
+        {source.lastError && (
+          <p id={`source-error-${source.id}`} className="text-sm break-words text-destructive">
+            {source.lastError}
+          </p>
+        )}
+
+        {sync?.error && (
+          <Alert variant="destructive">
+            <AlertDescription>{sync.error}</AlertDescription>
+          </Alert>
+        )}
+
+        {!isUpload && (
+          <div className="flex flex-wrap gap-2">
+            {/* aria-disabled, not disabled: a disabled button drops focus to the page body. */}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-disabled={busy || undefined}
+              className="aria-disabled:opacity-50"
+              aria-label={`Sync ${source.name} now`}
+              onClick={() => {
+                if (!busy) onSync();
+              }}
+            >
+              Sync now
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-label={`Delete ${source.name}`}
+              onClick={onDelete}
+            >
+              Delete
+            </Button>
+          </div>
+        )}
+      </Card>
     </li>
   );
 }
