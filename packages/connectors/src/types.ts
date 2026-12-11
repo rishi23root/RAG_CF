@@ -29,7 +29,8 @@ export type SourceErrorCode =
   | "TIMEOUT"
   | "TOO_MANY_REDIRECTS"
   | "FETCH_FAILED"
-  | "UNSUPPORTED_TYPE";
+  | "UNSUPPORTED_TYPE"
+  | "NO_TEXT";
 
 /** Message is safe to show a user. It never contains the requested URL or host. */
 export class SourceError extends Error {

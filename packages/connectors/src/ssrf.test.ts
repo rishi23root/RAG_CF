@@ -55,6 +55,9 @@ describe("checkUrl", () => {
     "http://[::ffff:127.0.0.1]/",
     "http://[fe80::1]/",
     "http://[fd00::1]/",
+    "http://[fec0::1]/",
+    "http://[2002:7f00:1::]/",
+    "http://[2002:a9fe:a9fe::]/",
     "http://2130706433/",
     "http://0x7f.1/",
     "http://localhost/",
@@ -86,6 +89,7 @@ describe("checkUrl", () => {
     "http://93.184.215.14/",
     "http://172.32.0.1/",
     "http://[2606:4700::1]/",
+    "http://[2002:5db8:d70e::]/",
   ];
 
   it.each(accepted)("accepts %s", (raw) => {

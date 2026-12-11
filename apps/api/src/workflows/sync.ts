@@ -227,7 +227,11 @@ async function startIngest(params: IngestParams): Promise<void> {
 }
 
 async function finishSource(ctx: Ctx, sourceId: string, outcome: ImportOutcome): Promise<void> {
-  if (outcome.kind === "skip") return;
+  if (outcome.kind === "skip") {
+    // A skip leaves the source live but not syncing (its page is being deleted). A source gone or deleting stays as it is.
+    if (await getLiveSource(ctx, sourceId)) await updateSource(ctx, sourceId, { status: "idle" });
+    return;
+  }
   if (outcome.kind === "error") {
     await updateSource(ctx, sourceId, { status: "error", last_error: outcome.message });
     return;

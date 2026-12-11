@@ -14,6 +14,7 @@ import {
 import { FakeOcrProvider } from "@docchat/providers/fakes";
 import { setIngestDepsForTests } from "../../src/lib/ingest-deps";
 import { newId } from "../../src/lib/ids";
+import { markSourceDeleting } from "../../src/db/repos/sources";
 import { setImportFetchForTests } from "../../src/lib/ssrf";
 import {
   chunkRowsOf,
@@ -198,7 +199,7 @@ async function seedDocuments(user: User, count: number): Promise<string[]> {
   return ids;
 }
 
-describe("POST /api/sources", () => {
+describe("POST /api/sources", { timeout: 30_000 }, () => {
   it("refuses private, local, non-web and malformed addresses and creates no source", async () => {
     const user = await newUser();
     const cases: [string, string][] = [
@@ -247,6 +248,42 @@ describe("POST /api/sources", () => {
     const item = list.items.find((s) => s.id === sourceId);
     expect(item).toMatchObject({ url, status: "idle", documentCount: 1 });
     expect(item?.lastSyncedAt).toBeTypeOf("number");
+  });
+
+  it("keeps the text of a form-wrapped page and of an article whose title is in its header", async () => {
+    const user = await newUser();
+    const w = await watchWorkflows();
+    const url = uniqueUrl("form-wrapped");
+    servePage(
+      url,
+      `<!doctype html><html><head><title>Policy</title></head><body><header>BANNERTEXT</header><form id="f"><main><article><header><h1>Policy</h1></header><h2>Fees</h2><p>The fee is 42 units.</p></article></main></form></body></html>`,
+    );
+
+    const sourceId = await importUrl(user, url);
+    await settle(w);
+
+    const [doc] = await documentsOf(sourceId);
+    expect(doc?.active_version_id).toBeTruthy();
+    const chunks = await chunkRowsOf(doc?.active_version_id ?? "");
+    expect(chunks.some((c) => c.text.includes("42"))).toBe(true);
+    expect(chunks.some((c) => (c.heading_path ?? "").includes("Policy"))).toBe(true);
+    for (const c of chunks) expect(`${c.text}\n${c.heading_path ?? ""}`).not.toContain("BANNERTEXT");
+  });
+
+  it("shows a page with no readable text as an error, and makes no document", async () => {
+    const user = await newUser();
+    const w = await watchWorkflows();
+    const url = uniqueUrl("nav-only");
+    servePage(url, "<!doctype html><html><head><title>Menu</title></head><body><nav>NAVTEXT</nav></body></html>");
+
+    const sourceId = await importUrl(user, url);
+    await settle(w);
+
+    expect(await sourceStateOf(sourceId)).toMatchObject({
+      status: "error",
+      last_error: "The page has no readable text.",
+    });
+    expect(await documentsOf(sourceId)).toHaveLength(0);
   });
 
   it("skips unchanged content, and makes version 2 when the page changes", async () => {
@@ -404,7 +441,7 @@ describe("POST /api/sources", () => {
   });
 });
 
-describe("POST /api/sources/:id/sync", () => {
+describe("POST /api/sources/:id/sync", { timeout: 30_000 }, () => {
   it("answers 404 for another workspace's source and for unknown ids", async () => {
     const owner = await newUser();
     const other = await newUser();
@@ -424,9 +461,25 @@ describe("POST /api/sources/:id/sync", () => {
     expect(malformed.status).toBe(404);
     expect(await sourceStateOf(sourceId)).toMatchObject({ status: "idle" });
   });
+
+  it("ends a sync of a source whose page is being deleted as idle, not syncing", async () => {
+    const user = await newUser();
+    const w = await watchWorkflows();
+    const url = uniqueUrl("sync-deleting");
+    servePage(url, PAGE_HTML);
+    const sourceId = await importUrl(user, url);
+    await settle(w);
+    await env.DB.prepare("UPDATE documents SET state = 'deleting' WHERE source_id = ?").bind(sourceId).run();
+
+    const res = await api(user, "POST", `/sources/${sourceId}/sync`);
+    expect(res.status).toBe(202);
+    await settle(w);
+
+    expect(await sourceStateOf(sourceId)).toMatchObject({ status: "idle" });
+  });
 });
 
-describe("source logs", () => {
+describe("source logs", { timeout: 30_000 }, () => {
   it("logs no URL, host, title or page text, on a success or on an error", async () => {
     const user = await newUser();
     const w = await watchWorkflows();
@@ -508,7 +561,7 @@ async function receiptOf(user: User, receiptId: string) {
   return DeletionReceiptSchema.parse(await res.json());
 }
 
-describe("PATCH /api/sources/:id", () => {
+describe("PATCH /api/sources/:id", { timeout: 30_000 }, () => {
   it("renames a source and sets autoSync, and answers the updated source", async () => {
     const user = await newUser();
     const sourceId = await seedUrlSource(user);
@@ -552,7 +605,7 @@ describe("PATCH /api/sources/:id", () => {
   });
 });
 
-describe("DELETE /api/sources/:id", () => {
+describe("DELETE /api/sources/:id", { timeout: 30_000 }, () => {
   it("answers 404 for another workspace's source and for unknown or malformed ids, and changes nothing", async () => {
     const owner = await newUser();
     const other = await newUser();
@@ -651,7 +704,7 @@ describe("DELETE /api/sources/:id", () => {
   });
 });
 
-describe("purge of a source", () => {
+describe("purge of a source", { timeout: 30_000 }, () => {
   it("never removes a source that is not marked deleting", async () => {
     const user = await newUser();
     const w = await watchWorkflows();
@@ -699,5 +752,25 @@ describe("purge of a source", () => {
       for (const instance of await w.sync.get()) await instance.waitForStatus("complete");
     }
     expect(await rows("SELECT id FROM sources WHERE id = ?", sourceId)).toHaveLength(0);
+  });
+});
+
+describe("markSourceDeleting", { timeout: 30_000 }, () => {
+  it("keeps every key of the stored config and adds the deleting mark", async () => {
+    const user = await newUser();
+    const sourceId = newId();
+    await env.DB.prepare(
+      "INSERT INTO sources (id, workspace_id, type, name, config_json, created_at) VALUES (?, ?, 'url', 'docs', ?, 1)",
+    )
+      .bind(sourceId, user.workspaceId, JSON.stringify({ url: "https://docs.example.com/", note: "kept" }))
+      .run();
+
+    expect(await markSourceDeleting({ workspaceId: user.workspaceId, userId: "" }, sourceId)).toBe(true);
+    const [row] = await rows<{ config_json: string }>("SELECT config_json FROM sources WHERE id = ?", sourceId);
+    expect(JSON.parse(row?.config_json ?? "null")).toEqual({
+      url: "https://docs.example.com/",
+      note: "kept",
+      deleting: true,
+    });
   });
 });

@@ -29,9 +29,50 @@ const EXTENSIONS: Record<string, string> = {
 const PDF_MAGIC = "%PDF-";
 const ZIP_MAGIC = "PK\x03\x04";
 
-/** Latin-1 view of the bytes, so ASCII markers can be searched without a copy per byte. */
+/** Byte-to-character view of the bytes (Latin-1 reading), so ASCII markers can be searched. */
 function latin1(bytes: Uint8Array): string {
-  return new TextDecoder("latin1").decode(bytes);
+  let out = "";
+  for (const byte of bytes) out += String.fromCharCode(byte);
+  return out;
+}
+
+const META_CHARSET = /<meta[^>]*?charset\s*=\s*["']?\s*([A-Za-z0-9._:-]+)/i;
+const HEADER_CHARSET = /;\s*charset\s*=\s*([^;]+)/i;
+
+/** The charset parameter of a Content-Type header, lowercased, or null. */
+function charsetFromHeader(contentType: string | null): string | null {
+  const label = HEADER_CHARSET.exec(contentType ?? "")?.[1];
+  const cleaned = label?.trim().replace(/^["']|["']$/g, "").toLowerCase() ?? "";
+  return cleaned === "" ? null : cleaned;
+}
+
+/** The charset named by a meta tag in the first 1024 bytes, lowercased, or null. */
+function charsetFromMeta(bytes: Uint8Array): string | null {
+  const label = META_CHARSET.exec(latin1(bytes.subarray(0, 1024)))?.[1];
+  return label?.toLowerCase() ?? null;
+}
+
+/** Decodes HTML with the label, or as UTF-8 when the label is absent or unknown to the runtime. */
+function decodeHtml(bytes: Uint8Array, label: string | null): string {
+  let decoder: TextDecoder;
+  try {
+    decoder = new TextDecoder(label ?? "utf-8");
+  } catch {
+    decoder = new TextDecoder("utf-8");
+  }
+  return decoder.decode(bytes);
+}
+
+const SPACE_ENTITY = /&(?:nbsp|ensp|emsp|thinsp|#160|#x0*a0|#32|#x0*20);/gi;
+
+/** The text a reader sees in cleaned HTML: head removed, tags and space entities read as spaces. */
+function visibleText(html: string): string {
+  return html
+    .replace(/<head\b[\s\S]*?<\/head>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(SPACE_ENTITY, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function sniffKind(bytes: Uint8Array, contentType: string): string {
@@ -90,7 +131,11 @@ export function urlConnector(deps: UrlConnectorDeps): Connector<UrlConfig> {
       if (mime !== HTML_MIME) {
         return { bytes, mime, filename, externalId: item.externalId, title: fallbackTitle, etag };
       }
-      const cleaned = await deps.cleanHtml(new TextDecoder("utf-8").decode(bytes));
+      const label = charsetFromHeader(res.headers.get("Content-Type")) ?? charsetFromMeta(bytes);
+      const cleaned = await deps.cleanHtml(decodeHtml(bytes, label));
+      if (visibleText(cleaned.html) === "") {
+        throw new SourceError("NO_TEXT", "The page has no readable text.");
+      }
       return {
         bytes: new TextEncoder().encode(cleaned.html),
         mime,

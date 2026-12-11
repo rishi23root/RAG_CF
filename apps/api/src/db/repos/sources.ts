@@ -67,6 +67,19 @@ export function parseSourceConfig(row: SourceRow): { url?: string; deleting?: bo
   return parsed.success ? parsed.data : {};
 }
 
+/** The stored JSON object, every key kept. Anything else (bad JSON, an array, a scalar) reads as {}. */
+function parseJsonObject(text: string): Record<string, unknown> {
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return {};
+  }
+  return typeof json === "object" && json !== null && !Array.isArray(json)
+    ? (json as Record<string, unknown>)
+    : {};
+}
+
 /** Sources that are not being deleted. A source marked 'deleting' is hidden from the API. */
 export async function listLiveSources(ctx: Ctx): Promise<SourceRow[]> {
   return (await listSources(ctx)).filter((s) => !parseSourceConfig(s).deleting);
@@ -86,6 +99,7 @@ export async function getLiveSource(ctx: Ctx, id: string): Promise<SourceRow | n
 export async function markSourceDeleting(ctx: Ctx, id: string): Promise<boolean> {
   const row = await getSource(ctx, id);
   if (!row) return false;
-  const config_json = JSON.stringify({ ...parseSourceConfig(row), deleting: true });
+  const stored = parseJsonObject(row.config_json);
+  const config_json = JSON.stringify({ ...stored, deleting: true });
   return updateSource(ctx, id, { config_json, status: "idle" });
 }

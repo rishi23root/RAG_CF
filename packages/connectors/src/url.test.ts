@@ -138,4 +138,73 @@ describe("urlConnector", () => {
       url: "https://example.com/a",
     });
   });
+
+  describe("charset", () => {
+    /** Bytes of an ISO-8859-1 page with one 0xF1 (n with tilde) in the text. */
+    const latin1Bytes = (text: string): Uint8Array => {
+      const out = new Uint8Array(text.length);
+      for (let i = 0; i < text.length; i += 1) out[i] = text.charCodeAt(i);
+      return out;
+    };
+
+    /** A cleaner that records the HTML it was given, then answers like the fake cleaner. */
+    function recordingCleaner(seen: string[]) {
+      return async (html: string) => {
+        seen.push(html);
+        return fakeCleanHtml(html);
+      };
+    }
+
+    it("decodes the page with the charset of the Content-Type header", async () => {
+      const seen: string[] = [];
+      const connector = urlConnector({
+        fetch: answer(latin1Bytes("<p>Pi\xf1a</p>"), {
+          "Content-Type": "text/html; charset=iso-8859-1",
+        }),
+        cleanHtml: recordingCleaner(seen),
+      });
+      await connector.fetchItem(URL_CONFIG, { externalId: URL_CONFIG.url });
+      expect(seen[0]).toContain("Piña");
+    });
+
+    it.each([
+      ['<meta charset="iso-8859-1">'],
+      ['<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">'],
+    ])("decodes the page with the charset of %s when the header has none", async (meta) => {
+      const seen: string[] = [];
+      const connector = urlConnector({
+        fetch: answer(latin1Bytes(`<html><head>${meta}</head><body><p>Pi\xf1a</p></body></html>`), {
+          "Content-Type": "text/html",
+        }),
+        cleanHtml: recordingCleaner(seen),
+      });
+      await connector.fetchItem(URL_CONFIG, { externalId: URL_CONFIG.url });
+      expect(seen[0]).toContain("Piña");
+    });
+
+    it("falls back to UTF-8 for an unknown charset label without throwing", async () => {
+      const seen: string[] = [];
+      const connector = urlConnector({
+        fetch: answer(new TextEncoder().encode("<p>Piña</p>"), {
+          "Content-Type": "text/html; charset=x-no-such-charset",
+        }),
+        cleanHtml: recordingCleaner(seen),
+      });
+      const item = await connector.fetchItem(URL_CONFIG, { externalId: URL_CONFIG.url });
+      expect(seen[0]).toContain("Piña");
+      expect(item.mime).toBe("text/html");
+    });
+  });
+
+  it("refuses a page with no visible text as NO_TEXT", async () => {
+    const connector = urlConnector({
+      fetch: answer(
+        "<html><head><title>T</title></head><body><div> </div></body></html>",
+        { "Content-Type": "text/html" },
+      ),
+      cleanHtml: fakeCleanHtml,
+    });
+    const code = await codeOfAsync(connector.fetchItem(URL_CONFIG, { externalId: URL_CONFIG.url }));
+    expect(code).toBe("NO_TEXT");
+  });
 });

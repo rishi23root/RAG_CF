@@ -91,12 +91,15 @@ function isBlockedIpv6(text: string): boolean {
   if (first5Zero && w(5) === 0 && w(6) === 0 && w(7) === 1) return true; // ::1
   if ((w(0) & 0xfe00) === 0xfc00) return true; // fc00::/7 unique local
   if ((w(0) & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((w(0) & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local (deprecated)
   if ((w(0) & 0xff00) === 0xff00) return true; // ff00::/8 multicast
   if (first5Zero && w(5) === 0xffff) return isBlockedIpv4(v4FromWords(w(6), w(7))); // ::ffff:a.b.c.d
   if (first6Zero) return isBlockedIpv4(v4FromWords(w(6), w(7))); // ::a.b.c.d (compatible)
   // 64:ff9b::/96 (NAT64) with a private embedded IPv4
   const nat64 = w(0) === 0x64 && w(1) === 0xff9b && [2, 3, 4, 5].every((i) => w(i) === 0);
   if (nat64) return isBlockedIpv4(v4FromWords(w(6), w(7)));
+  // 2002::/16 (6to4) with the IPv4 address in words 1 and 2
+  if (w(0) === 0x2002) return isBlockedIpv4(v4FromWords(w(1), w(2)));
   return false;
 }
 
