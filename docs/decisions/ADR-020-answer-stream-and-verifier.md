@@ -23,7 +23,7 @@
 
    If the regeneration fails again, the answer becomes the refusal "I found related passages but couldn't verify an answer." (`reason: "unverified"`). SRS 6.8 asks to regenerate only for "a numeric mismatch in a sentence that answers the question". The verifier cannot tell which sentence answers the question, so any number mismatch triggers it.
 7. **Citations.** Only markers of sentences that passed are kept. All others are removed from the final text, and the kept ones are renumbered by first use. That way every marker in the answer matches a delivered citation. When the text changed, the final text goes out in `verdict.content`. If no citation survives, the answer is refused (FR-42). Snippets are cut to 300 code points.
-8. **Refusals.** A gate refusal, or an empty scope, calls no model. A refusal shows up to 3 closest passages as citations and saves the refusal wording as the message content. `cited_document_ids` lists the documents of every delivered citation, passages included, so redaction on delete covers them.
+8. **Refusals.** A gate refusal, or an empty scope, does not call the answer model (a gate refusal has already embedded and reranked). A refusal shows up to 3 closest passages as citations and saves the refusal wording as the message content. `cited_document_ids` lists the documents of every delivered citation, passages included, so redaction on delete covers them.
 9. **Rate limit.** `RL_CHAT` is keyed by user and lives in `routes/chat.ts`, next to the route it guards.
 10. **Local fakes.** `LocalSourceChatModel` answers with the first prose sentence of source [1] plus `[1]`, so `wrangler dev --local` shows a cited answer without Workers AI.
 
