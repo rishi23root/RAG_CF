@@ -7,6 +7,7 @@ import { receiptsRouter } from "./routes/receipts";
 import { spikeRouter } from "./routes/spike";
 import { devSmokeRouter } from "./routes/dev-smoke";
 import { errorMiddleware } from "./middleware/error";
+import { requestLog } from "./middleware/request-log";
 import { originCheck } from "./middleware/origin";
 import { rateLimitAuth } from "./middleware/rate-limit";
 import { conversationsRouter } from "./routes/conversations";
@@ -23,6 +24,7 @@ export interface AppOptions {
 export function createApp(options: AppOptions = {}): Express {
   const app = express();
   app.disable("x-powered-by");
+  app.use(requestLog);
 
   const api = express.Router();
   api.use(originCheck);

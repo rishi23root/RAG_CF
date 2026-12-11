@@ -114,7 +114,7 @@ export function createChatRouter(getDeps: (env: CloudflareEnv) => ChatDeps): Rou
     }
     const { ctx, conversationId, question, documentIds, deps } = prepared;
 
-    const requestId = req.header("cf-ray") ?? newId();
+    const requestId = typeof res.locals.requestId === "string" ? res.locals.requestId : (req.header("cf-ray") ?? newId());
     res.status(200);
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-transform");

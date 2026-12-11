@@ -58,25 +58,41 @@ function versionInput(documentId: string, versionNo: number, status: "ready" | "
 }
 
 describe("log", () => {
-  it("keeps allow-listed fields and drops everything else", () => {
+  it("keeps allow-listed fields and drops undefined ones", () => {
     const spy = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
-      log("ingest.test", {
+      log("ingest.test", { workspaceId: "ws1", count: 3, status: "ok", documentId: undefined });
+      expect(spy).toHaveBeenCalledTimes(1);
+      const parsed: unknown = JSON.parse(String(spy.mock.calls[0]?.[0]));
+      expect(parsed).toEqual({ event: "ingest.test", workspaceId: "ws1", count: 3, status: "ok" });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("throws on text, filename and url, names the keys and never their values", () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      // The cast reaches the run-time check: these keys are outside the allow-list the type enforces.
+      const fields = {
         workspaceId: "ws1",
-        count: 3,
-        status: "ok",
         text: "private document body",
         filename: "secret.pdf",
         url: "https://example.test/private",
-        documentId: undefined,
-      });
-      expect(spy).toHaveBeenCalledTimes(1);
-      const line = String(spy.mock.calls[0]?.[0]);
-      const parsed: unknown = JSON.parse(line);
-      expect(parsed).toEqual({ event: "ingest.test", workspaceId: "ws1", count: 3, status: "ok" });
-      expect(line).not.toContain("private document body");
-      expect(line).not.toContain("secret.pdf");
-      expect(line).not.toContain("example.test");
+      } as unknown as Parameters<typeof log>[1];
+      let message = "";
+      try {
+        log("ingest.test", fields);
+      } catch (err) {
+        message = err instanceof Error ? err.message : String(err);
+      }
+      expect(message).toContain("text");
+      expect(message).toContain("filename");
+      expect(message).toContain("url");
+      expect(message).not.toContain("private document body");
+      expect(message).not.toContain("secret.pdf");
+      expect(message).not.toContain("example.test");
+      expect(spy).not.toHaveBeenCalled();
     } finally {
       spy.mockRestore();
     }

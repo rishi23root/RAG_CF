@@ -57,6 +57,6 @@ export async function scheduled(
   env: CloudflareEnv,
   _ctx: ExecutionContext,
 ): Promise<void> {
-  console.log(JSON.stringify({ event: "scheduled", cron: controller.cron, at: controller.scheduledTime }));
+  log("scheduled", { cron: controller.cron });
   if (controller.cron === "*/15 * * * *") await sweepDeletions(env);
 }
