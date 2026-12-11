@@ -199,3 +199,10 @@ describe("parseGolden", () => {
     expect(() => parseGolden(`${line}\n\n${bad}\n`)).toThrow(/line 3/);
   });
 });
+
+describe("parseGolden with no items", () => {
+  it("throws when the file holds no items, rather than returning an empty set", () => {
+    expect(() => parseGolden("")).toThrow(/no items/);
+    expect(() => parseGolden("\n   \n")).toThrow(/no items/);
+  });
+});

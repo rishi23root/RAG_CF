@@ -25,6 +25,7 @@ function golden(overrides: Partial<GoldenItem> = {}): GoldenItem {
 
 function passage(overrides: Partial<Passage> = {}): Passage {
   return {
+    n: 1,
     doc: "report",
     versionNo: 1,
     pageStart: 2,
@@ -39,7 +40,7 @@ function result(overrides: Partial<ItemResult> = {}): ItemResult {
     item: golden(),
     status: "answered",
     unverified: false,
-    answer: "Pick accuracy was 99.2 percent.",
+    answer: "Pick accuracy was 99.2 percent [1].",
     passages: [passage()],
     lowConfidence: false,
     ...overrides,
@@ -178,8 +179,79 @@ describe("correct (through scoreItem)", () => {
       text: "Each full-time employee receives 25 days of annual leave.",
     });
     const v2 = { ...v1, versionNo: 2 };
-    expect(scoreItem(result({ item, answer: "25 days", passages: [v1] })).correct).toBe(false);
-    expect(scoreItem(result({ item, answer: "25 days", passages: [v2] })).correct).toBe(true);
+    expect(scoreItem(result({ item, answer: "25 days [1].", passages: [v1] })).correct).toBe(false);
+    expect(scoreItem(result({ item, answer: "25 days [1].", passages: [v2] })).correct).toBe(true);
+  });
+});
+
+describe("every expected value is cited to a gold passage", () => {
+  const twoGold = [
+    { doc: "report", page: 2, contains: "Pick accuracy improved to 99.2 percent" },
+    { doc: "report", page: 2, contains: "Field teams completed forty-two scheduled inspections" },
+  ];
+  const unrelated = passage({ n: 1, text: "Vendor costs were below budget." });
+
+  it("is false when the fact cites an unrelated passage, even though another passage holds the gold text", () => {
+    const passages = [unrelated, passage({ n: 2 })];
+    const scored = scoreItem(result({ passages, answer: "Pick accuracy was 99.2 percent [1]." }));
+    expect(scored.passageHit).toBe(true);
+    expect(scored.correct).toBe(false);
+  });
+
+  it("is true when the same fact cites the gold passage", () => {
+    const passages = [unrelated, passage({ n: 2 })];
+    expect(scoreItem(result({ passages, answer: "Pick accuracy was 99.2 percent [2]." })).correct).toBe(true);
+  });
+
+  it("is true when two expected values in two sentences each cite their own gold passage", () => {
+    const item = golden({ category: "multi", gold: twoGold, expect: ["99.2", "forty-two"] });
+    const passages = [
+      passage({ n: 1 }),
+      passage({ n: 2, text: "Field teams completed forty-two scheduled inspections." }),
+    ];
+    const answer = "Pick accuracy was 99.2 percent [1]. Field teams completed forty-two scheduled inspections [2].";
+    expect(scoreItem(result({ item, passages, answer })).correct).toBe(true);
+  });
+
+  it("is false when the expected value is in a sentence with no citation", () => {
+    expect(scoreItem(result({ answer: "Pick accuracy was 99.2 percent." })).correct).toBe(false);
+  });
+
+  it("is false when a marker that names only unrelated passages sits beside the fact, even if it lists several", () => {
+    const passages = [unrelated, passage({ n: 2 }), passage({ n: 3, text: "Other text." })];
+    expect(scoreItem(result({ passages, answer: "Pick accuracy was 99.2 percent [1, 3]." })).correct).toBe(false);
+  });
+});
+
+describe("citation markers and expect or reject", () => {
+  it("does not match an expected value against a citation marker", () => {
+    expect(scoreItem(result({ item: golden({ expect: ["1"] }) })).correct).toBe(false);
+  });
+
+  it("does not trip a reject value on a citation marker", () => {
+    expect(scoreItem(result({ item: golden({ reject: ["1"] }) })).correct).toBe(true);
+  });
+});
+
+describe("latest version is the number of versions of the gold document in the corpus", () => {
+  it("accepts version 1 of a document that has one version", () => {
+    const item = golden({
+      category: "version",
+      gold: [{ doc: "report", page: 2, contains: "Pick accuracy improved to 99.2 percent" }],
+      expect: ["99.2"],
+      reject: ["20 days"],
+    });
+    expect(scoreItem(result({ item, passages: [passage({ n: 1, versionNo: 1 })] })).correct).toBe(true);
+  });
+
+  it("rejects a version above the number of versions the corpus holds", () => {
+    const item = golden({
+      category: "version",
+      gold: [{ doc: "report", page: 2, contains: "Pick accuracy improved to 99.2 percent" }],
+      expect: ["99.2"],
+      reject: ["20 days"],
+    });
+    expect(scoreItem(result({ item, passages: [passage({ n: 1, versionNo: 2 })] })).correct).toBe(false);
   });
 });
 
@@ -221,7 +293,7 @@ describe("summarise", () => {
           reject: ["20 days"],
         }),
         status: "partial",
-        answer: "25 days",
+        answer: "25 days [1].",
         passages: [
           passage({
             doc: "handbook",

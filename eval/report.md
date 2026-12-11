@@ -24,7 +24,7 @@ Banner agreement (not a target): 17.5%. Errors: 0.
 ## How each metric is measured
 
 - **Retrieval hit rate@8 (lower bound).** Share of answerable questions where every gold entry is found in a passage from the same document (on its page, when the gold entry names one). The public API returns neither the retrieval context nor rerank scores, so this counts gold passages among the passages the API returns: the cited ones, or the closest passages on a refusal. That is a lower bound of the real hit rate@8, so a value below target is "not proven", not a failure.
-- **Answer accuracy.** Answered or partial questions whose answer contains every expect value, none of the reject values, a gold passage hit, and (for version questions) only passages from the latest version.
+- **Answer accuracy.** Answered or partial questions with every expect value in a sentence that cites a matching gold passage, none of the reject values, a gold passage hit, and (for version questions) only passages from the latest version.
 - **Faithfulness of answered questions.** The verifier pass rate: answered questions over answered, partial and verifier-rejected refusals. The manual spot check below reads the answers by hand.
 - **Unanswerable questions refused.** Share of unanswerable questions that got a refusal.
 - **Answerable questions wrongly refused.** Share of answerable questions that got a refusal.
@@ -100,7 +100,9 @@ A setting is eligible when refusal precision and unanswerable refused are both a
 
 Reason: models are local fakes: calibration not run.
 
-The chosen values do not show refusal precision of at least 90%: refusal precision is n/a. Unanswerable items that were not refused: unans-01, unans-02, unans-03, unans-04, unans-05, unans-06.
+The chosen values do not show refusal precision of at least 90%: refusal precision is n/a. Nothing was refused.
+
+The chosen values do not show unanswerables refused of at least 90%: unanswerables refused is 0.0%. Unanswerable items that were not refused: unans-01, unans-02, unans-03, unans-04, unans-05, unans-06.
 
 Chosen: T_REFUSE=0.20 T_ANSWER=0.45 RERANK_MIN=0.10
 

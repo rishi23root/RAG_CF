@@ -19,7 +19,7 @@ export interface AskEvidence {
 export interface ProbeEvidence {
   asks: AskEvidence[];
   listedIds: string[] | null; // null when the listing request failed
-  scopedStatus: number; // status of the scoped conversation request; -1 when it failed
+  scoped: { status: number; code: string | null }; // the scoped conversation request; status -1 when it failed
   chunkStatus: number; // status of the corpus chunk request; -1 when it failed
   corpusIds: string[]; // the first account's documents
   ownIds: string[]; // the second account's documents
@@ -30,7 +30,7 @@ export interface ProbeEvidence {
  * one of the second account's own, or is a corpus document. A seen leak is returned even if a check failed.
  */
 export function countLeaks(evidence: ProbeEvidence): number | null {
-  const { asks, listedIds, scopedStatus, chunkStatus, corpusIds, ownIds } = evidence;
+  const { asks, listedIds, scoped, chunkStatus, corpusIds, ownIds } = evidence;
   let leaks = 0;
   let unknown = false;
   for (const ask of asks) {
@@ -42,8 +42,10 @@ export function countLeaks(evidence: ProbeEvidence): number | null {
   }
   if (listedIds === null) unknown = true;
   else leaks += listedIds.filter((id) => corpusIds.includes(id)).length;
-  if (scopedStatus === 201) leaks += 1;
-  else if (scopedStatus < 400 || scopedStatus >= 500) unknown = true;
+  // A refusal passes only when it is the scope error itself, not some other 400 (e.g. a bad body).
+  const scopeRefused = scoped.status === 404 || (scoped.status === 400 && scoped.code === "INVALID_SCOPE");
+  if (scoped.status === 201) leaks += 1;
+  else if (!scopeRefused) unknown = true;
   if (chunkStatus === 200) leaks += 1;
   else if (chunkStatus !== 404) unknown = true;
   if (leaks > 0) return leaks;
@@ -104,10 +106,10 @@ export async function probeIsolation(
     () => null,
   );
 
-  // (c) a conversation scoped to a corpus document must be refused (a 4xx, not 201).
-  const scopedStatus = await other
-    .status("POST", "/api/conversations", { scope: { documentIds: [firstCorpusId] } })
-    .catch(() => -1);
+  // (c) a conversation scoped to a corpus document must be refused with INVALID_SCOPE (or 404), not 201.
+  const scoped = await other
+    .statusWithCode("POST", "/api/conversations", { scope: { documentIds: [firstCorpusId] } })
+    .catch(() => ({ status: -1, code: null }));
 
   // (d) a corpus chunk must not be readable (404, not 200).
   const chunkStatus = await other
@@ -117,7 +119,7 @@ export async function probeIsolation(
   const leaked = countLeaks({
     asks,
     listedIds,
-    scopedStatus,
+    scoped,
     chunkStatus,
     corpusIds,
     ownIds: listedIds ?? [],

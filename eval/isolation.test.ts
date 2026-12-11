@@ -6,7 +6,7 @@ function clean(over: Partial<ProbeEvidence> = {}): ProbeEvidence {
   return {
     asks: [{ status: "answered", citationDocumentIds: ["OWN"] }],
     listedIds: ["OWN"],
-    scopedStatus: 400,
+    scoped: { status: 400, code: "INVALID_SCOPE" },
     chunkStatus: 404,
     corpusIds: ["CORPUS1", "CORPUS2"],
     ownIds: ["OWN"],
@@ -32,7 +32,7 @@ describe("countLeaks", () => {
   });
 
   it("counts each corpus id the listing names, and a scoped conversation that is accepted (201)", () => {
-    expect(countLeaks(clean({ listedIds: ["OWN", "CORPUS2"], scopedStatus: 201 }))).toBe(2);
+    expect(countLeaks(clean({ listedIds: ["OWN", "CORPUS2"], scoped: { status: 201, code: null } }))).toBe(2);
   });
 
   it("counts a corpus chunk that is readable (200)", () => {
@@ -43,14 +43,25 @@ describe("countLeaks", () => {
     expect(countLeaks(clean({ asks: [{ status: "error", citationDocumentIds: [] }] }))).toBeNull();
   });
 
-  it("is not run (null) when the scoped request neither created nor was refused (e.g. 500)", () => {
-    expect(countLeaks(clean({ scopedStatus: 500 }))).toBeNull();
-    expect(countLeaks(clean({ scopedStatus: -1 }))).toBeNull();
+  it("accepts a scoped request refused with INVALID_SCOPE (400)", () => {
+    expect(countLeaks(clean({ scoped: { status: 400, code: "INVALID_SCOPE" } }))).toBe(0);
   });
 
-  it("accepts any 4xx for the scoped request", () => {
-    expect(countLeaks(clean({ scopedStatus: 404 }))).toBe(0);
-    expect(countLeaks(clean({ scopedStatus: 400 }))).toBe(0);
+  it("accepts a scoped request answered 404", () => {
+    expect(countLeaks(clean({ scoped: { status: 404, code: "NOT_FOUND" } }))).toBe(0);
+  });
+
+  it("is not run (null) when the scoped request is refused for another reason (400 VALIDATION)", () => {
+    expect(countLeaks(clean({ scoped: { status: 400, code: "VALIDATION" } }))).toBeNull();
+  });
+
+  it("is not run (null) when a 400 carries no error code", () => {
+    expect(countLeaks(clean({ scoped: { status: 400, code: null } }))).toBeNull();
+  });
+
+  it("is not run (null) when the scoped request failed or answered 500", () => {
+    expect(countLeaks(clean({ scoped: { status: 500, code: "INTERNAL" } }))).toBeNull();
+    expect(countLeaks(clean({ scoped: { status: -1, code: null } }))).toBeNull();
   });
 
   it("is not run (null) when the chunk request is neither 200 nor 404 (e.g. 500)", () => {
@@ -70,7 +81,7 @@ describe("countLeaks", () => {
     expect(
       countLeaks(clean({ asks: [{ status: "error", citationDocumentIds: [] }, { status: "answered", citationDocumentIds: ["CORPUS1"] }] })),
     ).toBe(1);
-    expect(countLeaks(clean({ chunkStatus: 200, scopedStatus: 500 }))).toBe(1);
-    expect(countLeaks(clean({ listedIds: null, scopedStatus: 201 }))).toBe(1);
+    expect(countLeaks(clean({ chunkStatus: 200, scoped: { status: 500, code: "INTERNAL" } }))).toBe(1);
+    expect(countLeaks(clean({ listedIds: null, scoped: { status: 201, code: null } }))).toBe(1);
   });
 });

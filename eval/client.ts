@@ -259,6 +259,17 @@ export class ApiClient {
     return res.status;
   }
 
+  /** The status of a request and, for an error, the API's error code. For checks that expect a refusal. */
+  async statusWithCode(method: string, path: string, json?: unknown): Promise<{ status: number; code: string | null }> {
+    const res = await this.send(method, path, json === undefined ? {} : { json });
+    if (res.ok) {
+      await res.body?.cancel();
+      return { status: res.status, code: null };
+    }
+    const parsed = ApiErrorSchema.safeParse(await res.json().catch(() => null));
+    return { status: res.status, code: parsed.success ? parsed.data.error.code : null };
+  }
+
   async createConversation(): Promise<Conversation> {
     const res = await this.send("POST", "/api/conversations", { json: {} });
     return this.parsed(res, ConversationSchema, "create conversation");

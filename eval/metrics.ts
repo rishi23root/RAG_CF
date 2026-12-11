@@ -1,7 +1,12 @@
 // Pure scoring for the eval harness. No I/O: the runner feeds in results, these functions judge them.
+import { splitSentences } from "../packages/shared/src/chat-events";
+import { CORPUS } from "./corpus";
 import type { GoldenItem } from "./schema";
 
+type Gold = GoldenItem["gold"][number];
+
 export interface Passage {
+  n: number; // the citation number a [n] marker in the answer names
   doc: string | null; // corpus key
   versionNo: number;
   pageStart: number | null;
@@ -71,6 +76,14 @@ export type Outcome = "met" | "not met" | "not proven" | "n/a";
 const normalise = (s: string): string => s.replace(/\s+/g, " ").trim().toLowerCase();
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 const DIGIT = /\d/;
+// A citation marker: [n] or [n, m].
+const MARKER = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
+
+const markersOf = (text: string): number[] =>
+  [...text.matchAll(MARKER)].flatMap((m) => (m[1] ?? "").split(",").map((n) => Number(n.trim())));
+
+// Citation markers are not part of the answer's words, so they never match or trip a term.
+const stripMarkers = (text: string): string => text.replace(MARKER, " ");
 
 function isWordChar(ch: string | undefined): boolean {
   return ch !== undefined && LETTER_OR_DIGIT.test(ch);
@@ -117,19 +130,39 @@ export function containsTerm(haystack: string, needle: string): boolean {
   }
 }
 
+// True when a passage matches one gold entry: same document, on its page if the entry names one, and the text.
+function matchesGold(p: Passage, g: Gold): boolean {
+  if (p.doc !== g.doc) return false;
+  if (g.page !== undefined && p.pageStart !== null) {
+    const pageEnd = p.pageEnd ?? p.pageStart;
+    if (!(p.pageStart <= g.page && g.page <= pageEnd)) return false;
+  }
+  return normalise(p.text).includes(normalise(g.contains));
+}
+
 // True only when every gold entry is matched by a passage from the same document (on its page, if set).
 function passageHitOf(result: ItemResult): boolean | null {
   const { item, passages } = result;
   if (item.category === "unanswerable") return null;
-  return item.gold.every((g) =>
-    passages.some((p) => {
-      if (p.doc !== g.doc) return false;
-      if (g.page !== undefined && p.pageStart !== null) {
-        const pageEnd = p.pageEnd ?? p.pageStart;
-        if (!(p.pageStart <= g.page && g.page <= pageEnd)) return false;
-      }
-      return normalise(p.text).includes(normalise(g.contains));
-    }),
+  return item.gold.every((g) => passages.some((p) => matchesGold(p, g)));
+}
+
+/** The number of versions the corpus holds for a document, or undefined for a document it does not hold. */
+function versionCountOf(doc: string | null): number | undefined {
+  if (doc === null) return undefined;
+  return CORPUS.find((d) => d.key === doc)?.versions.length;
+}
+
+/**
+ * Every expected value is stated in a sentence that cites (with [n] or [n, m]) a passage matching one of
+ * the item's gold entries. An uncited sentence, or one citing only other passages, does not count.
+ */
+function everyExpectCited(answer: string, item: GoldenItem, passages: readonly Passage[]): boolean {
+  const sentences = splitSentences(answer).map((s) => ({ markers: markersOf(s.text), text: stripMarkers(s.text) }));
+  const supports = (n: number): boolean =>
+    passages.some((p) => p.n === n && item.gold.some((g) => matchesGold(p, g)));
+  return item.expect.every((expected) =>
+    sentences.some((s) => containsTerm(s.text, expected) && s.markers.some(supports)),
   );
 }
 
@@ -137,13 +170,14 @@ function correctOf(result: ItemResult, passageHit: boolean | null): boolean | nu
   const { item, status, answer, passages } = result;
   if (item.category === "unanswerable") return null;
   if (status !== "answered" && status !== "partial") return false;
-  const allExpected = item.expect.every((e) => containsTerm(answer, e));
-  const noneRejected = item.reject.every((r) => !containsTerm(answer, r));
+  const noneRejected = item.reject.every((r) => !containsTerm(stripMarkers(answer), r));
   const goldDocs = new Set(item.gold.map((g) => g.doc));
   const latestOnly =
     item.category !== "version" ||
-    passages.filter((p) => p.doc !== null && goldDocs.has(p.doc)).every((p) => p.versionNo === 2);
-  return allExpected && noneRejected && passageHit === true && latestOnly;
+    passages
+      .filter((p) => p.doc !== null && goldDocs.has(p.doc))
+      .every((p) => versionCountOf(p.doc) === p.versionNo);
+  return noneRejected && passageHit === true && latestOnly && everyExpectCited(answer, item, passages);
 }
 
 export function scoreItem(result: ItemResult): ScoredItem {

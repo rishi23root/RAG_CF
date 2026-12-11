@@ -156,7 +156,7 @@ describe("renderReport header and escaping", () => {
             id: "text-01",
             category: "text",
             answer: long,
-            passages: [{ doc: "report", versionNo: 1, pageStart: 1, pageEnd: 1, text: "p".repeat(300) }],
+            passages: [{ n: 1, doc: "report", versionNo: 1, pageStart: 1, pageEnd: 1, text: "p".repeat(300) }],
           }),
         ],
       }),
@@ -243,43 +243,62 @@ describe("committed eval/report.md", () => {
   });
 });
 
-describe("renderReport refusal precision line", () => {
+describe("renderReport precision and recall lines", () => {
   const sweepRows = { rows: [], reason: "x" };
+  const sweepText = (report: string): string =>
+    report.slice(report.indexOf("## Threshold sweep"), report.indexOf("## Manual spot check"));
+  const refused = (id: string) => item({ id, category: "unanswerable", status: "refused", correct: null, passageHit: null });
+  const answerableRefused = (id: string) => item({ id, category: "text", status: "refused", correct: false, passageHit: false });
 
-  it("says the chosen values do not show refusal precision of 90% or more, with the value and the unrefused unanswerable ids", () => {
+  it("names the answerable items that were refused when refusal precision is low", () => {
+    const items = [
+      ...["unans-01", "unans-02", "unans-03", "unans-04", "unans-05", "unans-06"].map(refused),
+      ...["text-01", "text-02", "text-03", "text-04"].map(answerableRefused),
+    ];
+    const report = renderReport(
+      data({ summary: summary({ refusalPrecision: 0.6, unanswerableRefused: 1 }), items, sweep: sweepRows }),
+    );
+    const line = sweepText(report).split("\n").find((l) => l.includes("do not show refusal precision of at least 90%"));
+    expect(line).toContain("refusal precision is 60.0%");
+    expect(line).toContain("Answerable items that were refused: text-01, text-02, text-03, text-04.");
+    expect(line).not.toContain("unans-");
+    expect(sweepText(report)).not.toContain("do not show unanswerables refused");
+  });
+
+  it("says nothing was refused when refusal precision is n/a", () => {
     const report = renderReport(
       data({
-        summary: summary({ refusalPrecision: 0.5 }),
+        summary: summary({ refusalPrecision: null, unanswerableRefused: 0 }),
+        items: [item({ id: "unans-01", category: "unanswerable", status: "answered", correct: null, passageHit: null })],
+      }),
+    );
+    const line = sweepText(report).split("\n").find((l) => l.includes("do not show refusal precision of at least 90%"));
+    expect(line).toContain("refusal precision is n/a");
+    expect(line).toContain("Nothing was refused.");
+  });
+
+  it("lists the unanswerable items that were not refused when unanswerables refused is low", () => {
+    const report = renderReport(
+      data({
+        summary: summary({ refusalPrecision: 1, unanswerableRefused: 0.5 }),
         items: [
           item({ id: "unans-01", category: "unanswerable", status: "answered", correct: null, passageHit: null }),
-          item({ id: "unans-02", category: "unanswerable", status: "refused", correct: null, passageHit: null }),
+          refused("unans-02"),
         ],
         sweep: sweepRows,
       }),
     );
-    const sweep = report.slice(report.indexOf("## Threshold sweep"), report.indexOf("## Manual spot check"));
-    const line = sweep.split("\n").find((l) => l.includes("do not show refusal precision of at least 90%"));
-    expect(line).toBeDefined();
-    expect(line).toContain("50.0%");
-    expect(line).toContain("unans-01");
+    const line = sweepText(report).split("\n").find((l) => l.includes("do not show unanswerables refused of at least 90%"));
+    expect(line).toContain("unanswerables refused is 50.0%");
+    expect(line).toContain("Unanswerable items that were not refused: unans-01.");
     expect(line).not.toContain("unans-02");
+    expect(sweepText(report)).not.toContain("do not show refusal precision");
   });
 
-  it("shows n/a when there were no refusals at all", () => {
-    const report = renderReport(
-      data({
-        summary: summary({ refusalPrecision: null }),
-        items: [item({ id: "unans-01", category: "unanswerable", status: "answered", correct: null, passageHit: null })],
-      }),
-    );
-    const line = report.split("\n").find((l) => l.includes("do not show refusal precision of at least 90%"));
-    expect(line).toContain("n/a");
-    expect(line).toContain("unans-01");
-  });
-
-  it("says nothing of the kind when refusal precision is 90% or more", () => {
-    const report = renderReport(data({ summary: summary({ refusalPrecision: 0.9 }) }));
+  it("gives neither line when both targets are met", () => {
+    const report = renderReport(data({ summary: summary({ refusalPrecision: 0.9, unanswerableRefused: 0.9 }) }));
     expect(report).not.toContain("do not show refusal precision");
+    expect(report).not.toContain("do not show unanswerables refused");
   });
 });
 
@@ -316,7 +335,7 @@ describe("renderReport spot check and passages outside the corpus", () => {
             id: "text-01",
             category: "text",
             answer: "Costs were low [1].",
-            passages: [{ doc: null, versionNo: 1, pageStart: null, pageEnd: null, text: "PRIVATE OUTSIDE TEXT" }],
+            passages: [{ n: 1, doc: null, versionNo: 1, pageStart: null, pageEnd: null, text: "PRIVATE OUTSIDE TEXT" }],
           }),
         ],
       }),

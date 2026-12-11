@@ -62,5 +62,6 @@ export function parseGolden(jsonl: string): GoldenItem[] {
     }
     items.push(parsed.data);
   });
+  if (items.length === 0) throw new Error("golden.jsonl has no items");
   return items;
 }

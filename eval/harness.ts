@@ -3,10 +3,23 @@ import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Citation } from "../packages/shared/src/chat-events";
 import { ApiClient, ApiError, foldAnswer, type Folded } from "./client";
 import { CORPUS } from "./corpus";
 import { scoreItem, type Passage, type ScoredItem } from "./metrics";
 import type { GoldenItem } from "./schema";
+
+/** A scored passage from a citation: the citation number, the corpus key (or null) and the text. */
+export function passageFor(citation: Citation, doc: string | null, text: string): Passage {
+  return {
+    n: citation.n,
+    doc,
+    versionNo: citation.versionNo,
+    pageStart: citation.pageStart,
+    pageEnd: citation.pageEnd,
+    text,
+  };
+}
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -130,7 +143,7 @@ export async function runGolden(
       const doc = corpus.keyById.get(citation.documentId) ?? null;
       if (doc !== null && sample === null) sample = { documentId: citation.documentId, chunkId: citation.chunkId };
       const text = (await client.chunkText(citation.documentId, citation.chunkId)) ?? citation.snippet;
-      passages.push({ doc, versionNo: citation.versionNo, pageStart: citation.pageStart, pageEnd: citation.pageEnd, text });
+      passages.push(passageFor(citation, doc, text));
     }
     const result = scoreItem({
       item,
