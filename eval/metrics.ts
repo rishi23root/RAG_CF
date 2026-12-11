@@ -154,16 +154,18 @@ function versionCountOf(doc: string | null): number | undefined {
 }
 
 /**
- * Every expected value is stated in a sentence that cites (with [n] or [n, m]) a passage matching one of
- * the item's gold entries. An uncited sentence, or one citing only other passages, does not count.
+ * Every expected value is stated in a sentence that cites (with [n] or [n, m]) a passage matching the gold
+ * entry that quotes that value; a value no entry quotes may be backed by any of them. An uncited sentence,
+ * or one citing only other passages, does not count.
  */
 function everyExpectCited(answer: string, item: GoldenItem, passages: readonly Passage[]): boolean {
   const sentences = splitSentences(answer).map((s) => ({ markers: markersOf(s.text), text: stripMarkers(s.text) }));
-  const supports = (n: number): boolean =>
-    passages.some((p) => p.n === n && item.gold.some((g) => matchesGold(p, g)));
-  return item.expect.every((expected) =>
-    sentences.some((s) => containsTerm(s.text, expected) && s.markers.some(supports)),
-  );
+  return item.expect.every((expected) => {
+    const quoting = item.gold.filter((g) => containsTerm(g.contains, expected));
+    const gold = quoting.length > 0 ? quoting : item.gold;
+    const supports = (n: number): boolean => passages.some((p) => p.n === n && gold.some((g) => matchesGold(p, g)));
+    return sentences.some((s) => containsTerm(s.text, expected) && s.markers.some(supports));
+  });
 }
 
 function correctOf(result: ItemResult, passageHit: boolean | null): boolean | null {

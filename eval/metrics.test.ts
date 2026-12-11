@@ -213,6 +213,18 @@ describe("every expected value is cited to a gold passage", () => {
     expect(scoreItem(result({ item, passages, answer })).correct).toBe(true);
   });
 
+  it("needs the passage that holds each value when one sentence states two facts", () => {
+    const item = golden({ category: "multi", gold: twoGold, expect: ["99.2", "forty-two"] });
+    const passages = [
+      passage({ n: 1 }),
+      passage({ n: 2, text: "Field teams completed forty-two scheduled inspections." }),
+    ];
+    const stated = "Pick accuracy was 99.2 percent and forty-two inspections were completed";
+    expect(scoreItem(result({ item, passages, answer: `${stated} [1].` })).correct).toBe(false);
+    expect(scoreItem(result({ item, passages, answer: `${stated} [2].` })).correct).toBe(false);
+    expect(scoreItem(result({ item, passages, answer: `${stated} [1][2].` })).correct).toBe(true);
+  });
+
   it("is false when the expected value is in a sentence with no citation", () => {
     expect(scoreItem(result({ answer: "Pick accuracy was 99.2 percent." })).correct).toBe(false);
   });

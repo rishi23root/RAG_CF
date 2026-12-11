@@ -24,7 +24,7 @@ Banner agreement (not a target): 17.5%. Errors: 0.
 ## How each metric is measured
 
 - **Retrieval hit rate@8 (lower bound).** Share of answerable questions where every gold entry is found in a passage from the same document (on its page, when the gold entry names one). The public API returns neither the retrieval context nor rerank scores, so this counts gold passages among the passages the API returns: the cited ones, or the closest passages on a refusal. That is a lower bound of the real hit rate@8, so a value below target is "not proven", not a failure.
-- **Answer accuracy.** Answered or partial questions with every expect value in a sentence that cites a matching gold passage, none of the reject values, a gold passage hit, and (for version questions) only passages from the latest version.
+- **Answer accuracy.** Answered or partial questions with every expect value in a sentence that cites the gold passage quoting that value, none of the reject values, a gold passage hit, and (for version questions) only passages from the latest version.
 - **Faithfulness of answered questions.** The verifier pass rate: answered questions over answered, partial and verifier-rejected refusals. The manual spot check below reads the answers by hand.
 - **Unanswerable questions refused.** Share of unanswerable questions that got a refusal.
 - **Answerable questions wrongly refused.** Share of answerable questions that got a refusal.
