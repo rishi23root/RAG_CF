@@ -5,6 +5,7 @@ import {
   type Cookie,
   type Page,
   type Request,
+  type Response,
 } from "@playwright/test";
 import { makeEncryptedPdf } from "../packages/rag/src/parse/testing/fixture-pdfs";
 import { box, log, sharedCookies } from "./chat-stream";
@@ -124,6 +125,28 @@ test("GET /api/documents filters and sorts on the server", async ({ browser, pag
   });
 });
 
+test("q matches a title stored with decomposed characters", async ({ browser, page }, info) => {
+  await page.context().addCookies(await sharedCookies(browser, info.project.use.baseURL));
+  await page.goto("/documents");
+  await expect(page.getByText("Loading your documents…")).toHaveCount(0);
+  const tag = uniqueTag();
+  // "n" + U+0303 (combining tilde) is the decomposed "ñ"; U+00F1 is the composed one.
+  const fixture = await postDocument(
+    page.request,
+    new URL(page.url()).origin,
+    `Piña-${tag}.txt`,
+    "text/plain",
+    body(tag, 60),
+  );
+
+  await test.step("the composed and the decomposed query both find it", async () => {
+    const composed = await list(page, `q=${encodeURIComponent(`Piña-${tag}`)}`);
+    expect(composed.map((item) => item.id)).toEqual([fixture.id]);
+    const decomposed = await list(page, `q=${encodeURIComponent(`Piña-${tag}`)}`);
+    expect(decomposed.map((item) => item.id)).toEqual([fixture.id]);
+  });
+});
+
 test("another user sees none of these documents", async ({ browser, page }, info) => {
   await page.context().addCookies(await sharedCookies(browser, info.project.use.baseURL));
   await page.goto("/documents");
@@ -183,6 +206,83 @@ test("a rate-limited sign-up shows the request id", async ({ page }) => {
   await expect(page.getByText("Request id: req-abc", { exact: true })).toBeVisible();
 });
 
+test("a rate-limited sign-in shows the request id", async ({ page }) => {
+  await page.route("**/api/auth/sign-in/email", (route) =>
+    route.fulfill({
+      status: 429,
+      contentType: "application/json",
+      body: JSON.stringify({
+        error: { code: "RATE_LIMITED", message: "x", requestId: "req-signin" },
+      }),
+    }),
+  );
+  await page.goto("/sign-in");
+  await page.getByLabel("Email").fill(`limited-${uniqueTag()}@example.test`);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(
+    page.getByText("Too many attempts. Wait a minute and try again.", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText("Request id: req-signin", { exact: true })).toBeVisible();
+});
+
+test("a failed row action names its document and shows the request id", async ({
+  browser,
+  page,
+}, info) => {
+  // Mocked list and action: no upload, so the upload limit is not spent.
+  const title = `Row-${uniqueTag()}.txt`;
+  const doc = {
+    id: "row-action-doc",
+    title,
+    filename: title,
+    mime: "text/plain",
+    source: "upload",
+    status: "ready",
+    progress: 100,
+    versionNo: 1,
+    sizeBytes: 40,
+    pageCount: null,
+    hasActiveVersion: true,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  await page.route(
+    (url) => url.pathname === "/api/documents",
+    (route) => {
+      if (route.request().method() !== "GET") return route.continue();
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items: [doc] }),
+      });
+    },
+  );
+  await page.route(
+    (url) => /\/api\/documents\/[^/]+\/reindex$/.test(url.pathname),
+    (route) =>
+      route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: {
+            code: "INTERNAL",
+            message: "The document could not be re-indexed.",
+            requestId: "req-row",
+          },
+        }),
+      }),
+  );
+  await openLibrary(page, await sharedCookies(browser, info.project.use.baseURL));
+  await rowOf(page, title).getByRole("button", { name: `Re-index ${title}` }).click();
+
+  const notice = page.getByRole("alert").filter({ hasText: "could not be re-indexed" });
+  await expect(
+    notice.getByText(`${title}: The document could not be re-indexed.`, { exact: true }),
+  ).toBeVisible();
+  await expect(notice.getByText("Request id: req-row", { exact: true })).toBeVisible();
+});
+
 // Controls, row actions and suggested questions. The fixtures are uploaded once for this block
 // (4 uploads; the file stays under the 10 uploads a minute per user).
 
@@ -208,9 +308,10 @@ async function postDocument(
   mime: string,
   data: string | Buffer,
 ): Promise<Fixture> {
+  // The server decodes X-Filename (decodeURIComponent), so a non-ASCII name must travel encoded.
   const send = () =>
     request.post("/api/documents", {
-      headers: { Origin: origin, "X-Filename": name, "Content-Type": mime },
+      headers: { Origin: origin, "X-Filename": encodeURIComponent(name), "Content-Type": mime },
       data,
     });
   let res = await send();
@@ -232,7 +333,7 @@ async function uploadAction(
   page: Page,
   isAnswer: (url: string) => boolean,
   act: () => Promise<void>,
-): Promise<ApiResponse> {
+): Promise<Response> {
   for (let attempt = 1; ; attempt++) {
     const answered = page.waitForResponse(
       (res) => res.request().method() === "POST" && isAnswer(res.url()),
@@ -396,9 +497,19 @@ test.describe("controls, row actions and suggested questions", () => {
   });
 
   test("View opens the document page", async ({ browser, page }, info) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
     await openLibrary(page, await sharedCookies(browser, info.project.use.baseURL));
     await search(page).fill(fx.zeta.title);
-    await page.getByRole("link", { name: `View ${fx.zeta.title}` }).click();
+    const row = rowOf(page, fx.zeta.title);
+    // At 1280 px the row actions share one line: View and Delete sit at the same height.
+    const view = row.getByRole("link", { name: `View ${fx.zeta.title}` });
+    const remove = row.getByRole("button", { name: `Delete ${fx.zeta.title}` });
+    await expect(view).toBeVisible();
+    const viewBox = await view.boundingBox();
+    const deleteBox = await remove.boundingBox();
+    if (!viewBox || !deleteBox) throw new Error("the View or Delete control has no box");
+    expect(Math.abs(viewBox.y - deleteBox.y)).toBeLessThan(1);
+    await view.click();
     await expect(page).toHaveURL(new RegExp(`/documents/${fx.zeta.id}$`));
     await expect(page.getByRole("heading", { name: fx.zeta.title })).toBeVisible();
   });

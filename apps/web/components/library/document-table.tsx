@@ -144,8 +144,8 @@ export function DocumentTable({
                 <div className="text-xs text-muted-foreground">
                   {TYPE_LABEL[doc.mime] ?? doc.mime} · {SOURCE_LABEL[doc.source]}
                 </div>
-                <div className="-ml-2 mt-1 flex flex-wrap gap-1">
-                  <Button asChild variant="ghost" size="sm">
+                <div className="-ml-2 mt-1 flex flex-wrap">
+                  <Button asChild variant="ghost" size="sm" className="px-2">
                     <Link
                       href={`/documents/${encodeURIComponent(doc.id)}`}
                       aria-label={`View ${doc.title}`}
@@ -157,6 +157,7 @@ export function DocumentTable({
                     type="button"
                     variant="ghost"
                     size="sm"
+                    className="px-2"
                     aria-label={`Ask ${doc.title}`}
                     disabled={!doc.hasActiveVersion}
                     onClick={() => onAsk(doc)}
@@ -167,6 +168,7 @@ export function DocumentTable({
                     type="button"
                     variant="ghost"
                     size="sm"
+                    className="px-2"
                     aria-label={`Replace ${doc.title}`}
                     disabled={isProcessing(doc.status)}
                     onClick={() => onReplace(doc)}
@@ -177,6 +179,7 @@ export function DocumentTable({
                     type="button"
                     variant="ghost"
                     size="sm"
+                    className="px-2"
                     aria-label={`Re-index ${doc.title}`}
                     disabled={isProcessing(doc.status) || !doc.hasActiveVersion}
                     onClick={() => onReindex(doc)}
@@ -187,6 +190,7 @@ export function DocumentTable({
                     type="button"
                     variant="ghost"
                     size="sm"
+                    className="px-2"
                     aria-label={`Delete ${doc.title}`}
                     onClick={() => onDelete(doc)}
                   >
@@ -211,7 +215,7 @@ export function DocumentTable({
                 )}
               </td>
               <td className="py-3 pr-4">v {doc.versionNo}</td>
-              <td className="py-3 pr-4 tabular-nums">{formatSize(doc.sizeBytes)}</td>
+              <td className="whitespace-nowrap py-3 pr-4 tabular-nums">{formatSize(doc.sizeBytes)}</td>
               <td className="py-3 pr-4 tabular-nums">{doc.pageCount ?? "—"}</td>
               <td className="py-3 pr-4">
                 <div>{formatDate(doc.updatedAt)}</div>

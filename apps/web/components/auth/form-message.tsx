@@ -1,5 +1,6 @@
 import type { Ref } from "react";
 import { Alert } from "@/components/ui/alert";
+import { FailureText } from "../library/failure";
 
 /** Always-mounted live region so screen readers announce the message when it appears. */
 export function FormMessage({
@@ -15,8 +16,7 @@ export function FormMessage({
     <div ref={regionRef} tabIndex={-1} aria-live="polite" className="outline-none">
       {message ? (
         <Alert variant="destructive">
-          <p>{message}</p>
-          {requestId && <p>Request id: {requestId}</p>}
+          <FailureText failure={{ message, requestId }} />
         </Alert>
       ) : null}
     </div>

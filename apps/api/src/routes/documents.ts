@@ -448,11 +448,12 @@ function matchesStatus(filter: NonNullable<ListQuery["status"]>, status: Documen
 
 /** Filters and sorts the caller's list. The rows are already scoped to the workspace; this only narrows them. */
 function filterAndSort(items: DocumentSummary[], query: ListQuery): DocumentSummary[] {
-  const needle = query.q?.toLowerCase() ?? "";
+  // NFC on both sides, so a decomposed title (e.g. "n" + combining tilde) matches the composed form and back.
+  const needle = query.q?.normalize("NFC").toLowerCase() ?? "";
   return items
     .filter(
       (item) =>
-        (needle === "" || item.title.toLowerCase().includes(needle)) &&
+        (needle === "" || item.title.normalize("NFC").toLowerCase().includes(needle)) &&
         (query.status === undefined || matchesStatus(query.status, item.status)) &&
         (query.source === undefined || item.source === query.source),
     )
