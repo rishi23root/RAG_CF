@@ -181,7 +181,12 @@ function fakeApp(options: Options, trace: Trace): SmokeDeps["fetch"] {
   };
 }
 
-function run(options: Options, url = LOCAL, env: Record<string, string | undefined> = {}) {
+function run(
+  options: Options,
+  url = LOCAL,
+  env: Record<string, string | undefined> = {},
+  flags: string[] = [],
+) {
   const trace: Trace = { uploads: [], deletes: [], conversationDeletes: [], calls: [] };
   const logs: string[] = [];
   const deps: SmokeDeps = {
@@ -190,7 +195,7 @@ function run(options: Options, url = LOCAL, env: Record<string, string | undefin
     sleep: async () => {},
     log: (line) => logs.push(line),
   };
-  return { trace, logs, code: () => smoke(["--url", url], deps) };
+  return { trace, logs, code: () => smoke(["--url", url, ...flags], deps) };
 }
 
 describe("smoke", () => {
@@ -212,6 +217,38 @@ describe("smoke", () => {
     ]);
     expect(trace.deletes).toEqual(trace.uploads.map((u) => u.id));
     expect(trace.conversationDeletes).toHaveLength(1);
+  });
+
+  it("with --local-fakes on a local URL, skips the unanswerable step and passes", async () => {
+    const { trace, logs, code } = run({}, LOCAL, {}, ["--local-fakes"]);
+
+    expect(await code()).toBe(0);
+    expect(logs).toContain(
+      "skip unanswerable question (local fakes: the fake reranker passes every question)",
+    );
+    expect(
+      logs.some((line) => line.includes("unanswerable question") && line.startsWith("ok")),
+    ).toBe(false);
+    // Only the answerable question is asked, and the upload is still deleted with a verified receipt.
+    expect(trace.calls.filter((call) => call.endsWith("/messages"))).toHaveLength(1);
+    expect(trace.deletes).toHaveLength(1);
+    expect(logs.at(-1)).toBe("ok   clean up");
+  });
+
+  it("with --local-fakes on a public URL, exits 1 before any request", async () => {
+    const { trace, logs, code } = run({}, REMOTE, {}, ["--local-fakes"]);
+
+    expect(await code()).toBe(1);
+    expect(logs).toEqual(["--local-fakes is only for a local URL"]);
+    expect(trace.calls).toHaveLength(0);
+  });
+
+  it("without --local-fakes on a local URL, the unanswerable step still runs", async () => {
+    const { logs, code } = run({}, LOCAL);
+
+    expect(await code()).toBe(0);
+    expect(logs).toContain("ok   unanswerable question");
+    expect(logs.some((line) => line.startsWith("skip unanswerable"))).toBe(false);
   });
 
   it("checks that the dev smoke route is closed on a deployed URL", async () => {

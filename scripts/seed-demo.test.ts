@@ -2,9 +2,8 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { hashPassword, verifyPassword } from "better-auth/crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { seedDemo, type SeedDeps } from "./seed-demo";
+import { loadBetterAuthCrypto, seedDemo, type BetterAuthCrypto, type SeedDeps } from "./seed-demo";
 import type { Runner } from "./infra/run";
 
 const CORPUS = fileURLToPath(new URL("../demo/corpus", import.meta.url));
@@ -102,7 +101,7 @@ function fakeApp(state: State, origins: string[]): SeedDeps["fetch"] {
       const ok =
         state.user !== null &&
         body.email === state.user.email &&
-        (await verifyPassword({ hash: state.user.hash, password: body.password }));
+        (await betterAuth.verifyPassword({ hash: state.user.hash, password: body.password }));
       return ok
         ? json({ user: { id: "u" } }, 200, {
             "Set-Cookie": "__Secure-better-auth.session_token=tok; Path=/; HttpOnly",
@@ -147,6 +146,9 @@ function fakeApp(state: State, origins: string[]): SeedDeps["fetch"] {
   };
 }
 
+// The real Better Auth functions, so hashes and the fake sign-in agree with the API.
+const betterAuth: BetterAuthCrypto = await loadBetterAuthCrypto();
+
 let tmpRoot: string;
 let logs: string[];
 let state: State;
@@ -171,6 +173,7 @@ function deps(env: Record<string, string | undefined>): SeedDeps {
   return {
     env: { DEMO_SEED_EMAIL: EMAIL, DEMO_SEED_PASSWORD: PASSWORD, ...env },
     run: fakeDatabase(state, statements, commands),
+    crypto: betterAuth,
     fetch: fakeApp(state, origins),
     sleep: async () => {},
     log: (line) => logs.push(line),
@@ -214,7 +217,7 @@ function fullDemoAccount(): void {
 describe("seedDemo", () => {
   it("does nothing when the account and all three documents already exist, so a second run adds nothing", async () => {
     fullDemoAccount();
-    state.user!.hash = await hashPassword(PASSWORD);
+    state.user!.hash = await betterAuth.hashPassword(PASSWORD);
 
     const first = await seedDemo(ARGS, deps({}));
     const second = await seedDemo(ARGS, deps({}));
@@ -235,7 +238,9 @@ describe("seedDemo", () => {
     expect(insert).toMatch(/VALUES \('[^']+', 'Demo', '[^']+', 0, NULL, '[^']+', '[^']+', 1\);/);
     expect(state.user?.isDemo).toBe(1);
     expect(state.user?.hash).toMatch(/.+/);
-    expect(await verifyPassword({ hash: state.user?.hash ?? "", password: PASSWORD })).toBe(true);
+    expect(
+      await betterAuth.verifyPassword({ hash: state.user?.hash ?? "", password: PASSWORD }),
+    ).toBe(true);
 
     const everything = [...commands.flat(), ...logs].join("\n");
     for (const secret of secrets()) {
@@ -254,7 +259,7 @@ describe("seedDemo", () => {
 
   it("replaces a policy at version 1 with one upload of version 2", async () => {
     fullDemoAccount();
-    state.user!.hash = await hashPassword(PASSWORD);
+    state.user!.hash = await betterAuth.hashPassword(PASSWORD);
     state.docs[2]!.versions = [{ versionNo: 1, status: "ready" }];
 
     const code = await seedDemo(ARGS, deps({}));
@@ -294,7 +299,7 @@ describe("seedDemo", () => {
 
   it("reports a wrong password for an existing account and exits 1", async () => {
     fullDemoAccount();
-    state.user!.hash = await hashPassword(OTHER_PASSWORD);
+    state.user!.hash = await betterAuth.hashPassword(OTHER_PASSWORD);
 
     const code = await seedDemo(ARGS, deps({}));
 
@@ -307,7 +312,7 @@ describe("seedDemo", () => {
 
   it("reports a document that failed and exits 1", async () => {
     fullDemoAccount();
-    state.user!.hash = await hashPassword(PASSWORD);
+    state.user!.hash = await betterAuth.hashPassword(PASSWORD);
     state.docs[1]!.versions = [{ versionNo: 1, status: "failed", errorCode: "PARSE_FAILED" }];
 
     const code = await seedDemo(ARGS, deps({}));

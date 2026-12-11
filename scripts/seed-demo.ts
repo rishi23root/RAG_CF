@@ -4,9 +4,9 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { hashPassword } from "better-auth/crypto";
 import { z } from "zod";
 import { newId } from "../apps/api/src/lib/ids";
 import { PROCESSING_STATUSES } from "../packages/shared/src/api";
@@ -35,6 +35,31 @@ const manifestSchema = z.array(
   }),
 );
 
+export interface BetterAuthCrypto {
+  hashPassword: (password: string) => Promise<string>;
+  verifyPassword: (input: { hash: string; password: string }) => Promise<boolean>;
+}
+
+const betterAuthCryptoSchema = z.object({
+  hashPassword: z.function({ input: [z.string()], output: z.promise(z.string()) }),
+  verifyPassword: z.function({
+    input: [z.object({ hash: z.string(), password: z.string() })],
+    output: z.promise(z.boolean()),
+  }),
+});
+
+/**
+ * Better Auth's password functions, loaded from apps/api's own copy of better-auth so the hash is the one the API
+ * verifies. Resolution is from apps/api/package.json, because the root has no better-auth dependency. Throws when the
+ * module or either export is missing.
+ */
+export async function loadBetterAuthCrypto(): Promise<BetterAuthCrypto> {
+  const require = createRequire(new URL("../apps/api/package.json", import.meta.url));
+  const resolved = require.resolve("better-auth/crypto");
+  const loaded: unknown = await import(pathToFileURL(resolved).href);
+  return betterAuthCryptoSchema.parse(loaded);
+}
+
 export interface SeedDeps {
   env: Env;
   run: Runner;
@@ -45,6 +70,8 @@ export interface SeedDeps {
   corpusDir: string;
   /** Parent of the per-statement temporary folders. */
   tmpRoot: string;
+  /** Better Auth's password hashing. Loaded with loadBetterAuthCrypto when absent and an account must be created. */
+  crypto?: BetterAuthCrypto;
 }
 
 /** Runs the seed and returns the process exit code. Errors become a message and exit 1, never a stack trace. */
@@ -105,7 +132,8 @@ async function seed(args: string[], deps: SeedDeps): Promise<number> {
     const userId = newId();
     const accountId = newId();
     const now = new Date().toISOString(); // Better Auth writes dates as ISO-8601 text on SQLite (factory.mjs)
-    const hash = await hashPassword(password);
+    const betterAuth = deps.crypto ?? (await loadBetterAuthCrypto());
+    const hash = await betterAuth.hashPassword(password);
     await execute(
       [
         `INSERT INTO "user" ("id", "name", "email", "emailVerified", "image", "createdAt", "updatedAt", "is_demo") VALUES ('${userId}', 'Demo', '${sqlText(email)}', 0, NULL, '${now}', '${now}', 1);`,
