@@ -1,9 +1,7 @@
 /// <reference types="node" />
 import { readFile } from "node:fs/promises";
-import { setFlagsFromString } from "node:v8";
-import { runInNewContext } from "node:vm";
 import { crc32, inflateSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { chunkBlocks } from "../chunk";
 import { parseDocument, unreadablePagesWarning, type ParseProviders } from "./document";
 import { PdfParseError } from "./errors";
@@ -284,23 +282,41 @@ describe("parseDocument: scanned PDF pages", () => {
     expect(result.warnings).toEqual([]);
   });
 
-  it("releases each scanned page's images before the next page", async () => {
-    setFlagsFromString("--expose-gc");
-    const collect = runInNewContext("gc") as () => void;
+  it("frees each page's decoded pixels before it asks for the transcription", async () => {
+    // Measuring memory in use depends on when the collector runs, so this watches the frees themselves.
+    const proto = ArrayBuffer.prototype as unknown as { transfer(this: ArrayBuffer, length: number): ArrayBuffer };
+    const original = proto.transfer;
+    let freed = 0;
+    const spy = vi.spyOn(proto, "transfer").mockImplementation(function (this: ArrayBuffer, length: number) {
+      // Only whole page images: one byte per pixel or more.
+      if (length === 0 && this.byteLength >= 2480 * 3495) freed += 1;
+      return original.call(this, length);
+    });
     const bytes = await makeImagePdf([0, 1, 2, 3, 4, 5].map((i) => [makeGrayPng(2480, 3500 - i)]));
-    const live: number[] = [];
+    const freedAtCall: number[] = [];
     const { providers } = fakes();
     providers.ocr.transcribe = async () => {
-      collect();
-      live.push(process.memoryUsage().arrayBuffers);
+      freedAtCall.push(freed);
       return "Scanned words.";
     };
 
-    await parseDocument(bytes, "application/pdf", providers);
+    await parseDocument(bytes, "application/pdf", providers).finally(() => spy.mockRestore());
 
-    // One decoded page is over 25 MB.
-    expect(live).toHaveLength(6);
-    expect(live[5]! - live[0]!).toBeLessThan(32 * 1024 * 1024);
+    // Two per page: pdf.js's decoded image and the RGBA copy made from it.
+    expect(freedAtCall).toEqual([2, 4, 6, 8, 10, 12]);
+  }, 30_000);
+
+  it("transcribes an image that several pages share", async () => {
+    const shared = `data:image/png;base64,${makeGrayPng(1200, 1700).toString("base64")}`;
+    const bytes = await makeImagePdf([[shared], [shared], [shared], [shared]]);
+    const { providers, images } = fakes({ transcription: "Scanned words." });
+
+    const result = await parseDocument(bytes, "application/pdf", providers);
+
+    expect(images).toHaveLength(4);
+    for (const { image } of images) expect(image).toEqual(images[0]!.image);
+    expect(decodePng(images[0]!.image).width).toBeGreaterThan(0);
+    expect(result.pages.map((page) => page.scanned)).toEqual([true, true, true, true]);
   }, 30_000);
 
   it("keeps the text of a page whose images are over the limit, without a warning", async () => {

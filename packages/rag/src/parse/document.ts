@@ -64,6 +64,14 @@ function singlePage(page: number, blocks: Block[]): ParsedPage[] {
   return [toPage(page, blocks)];
 }
 
+/**
+ * Frees decoded pixels at once. Left to the collector, the pixels of several pages stay alive together
+ * and pass the Worker's 128 MB limit. Safe because `extractImages` returns a copy of its own.
+ */
+function release({ data }: { data: ArrayBufferView }): void {
+  (data.buffer as ArrayBuffer & { transfer(length: number): ArrayBuffer }).transfer(0);
+}
+
 /** Replaces each scanned page with the transcription of its largest image. */
 async function transcribeScans(
   bytes: Uint8Array,
@@ -87,11 +95,19 @@ async function transcribeScans(
       }
       const images = await extractImages(pdf, page.page, { format: "rgba" });
       // pdf.js keeps a page's decoded images until the page is released.
-      (await pdf.getPage(page.page)).cleanup();
-      const [largest] = images.sort((a, b) => b.width * b.height - a.width * a.height);
+      const loaded = await pdf.getPage(page.page);
+      for (const { key } of images) {
+        if (typeof key !== "string" || key.startsWith("g_") || !loaded.objs.has(key)) continue;
+        const original = loaded.objs.get(key) as { data?: ArrayBufferView };
+        if (original.data && original.data.byteLength > 0) release({ data: original.data });
+      }
+      loaded.cleanup();
+      const [largest, ...others] = images.sort((a, b) => b.width * b.height - a.width * a.height);
+      others.forEach(release);
       let text = "";
       if (largest) {
         const png = await preparePng(largest.data, largest.width, largest.height);
+        release(largest);
         text = await ocr.transcribe(png, "image/png");
       }
       // Tables stay as text, so the chunker keeps every chunk of the page as `ocr`.

@@ -1,13 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { ACCEPTED_EXTENSIONS, LIMITS, fileProblem, type DocumentDetail } from "@docchat/shared";
+import { DeletionReceipts, type DeletedSource } from "@/components/sources/deletion-receipts";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { ApiFailure, getDocumentDetail, reindexDocument, uploadDocument } from "./api";
-import { isProcessing } from "./document-table";
+import { DeleteDialog, type DeletableDocument } from "./delete-dialog";
+import { DocumentDetails } from "./document-details";
+import { DocumentInsights } from "./document-insights";
+import { formatDate, isProcessing } from "./document-table";
+import { FailureText, toFailure, type Failure } from "./failure";
+import { startChat } from "./start-chat";
 
 const POLL_MS = 2000;
+// The summary is written a few seconds after a version turns ready: the page waits for it at most this many polls.
+const MAX_INSIGHT_POLLS = 30;
 const ACCEPT = ACCEPTED_EXTENSIONS.map((ext) => `.${ext}`).join(",");
 
 const FAILURE_REASONS = new Map<string, string>([
@@ -24,19 +33,19 @@ function reasonOf(code: string | null): string {
   return reason ?? "processing did not finish";
 }
 
-function messageOf(err: unknown): string {
-  return err instanceof Error ? err.message : "Something went wrong.";
-}
-
-const formatDate = (ms: number) => new Date(ms).toLocaleDateString();
-
 export function DocumentHeader({ documentId }: { documentId: string }) {
+  const router = useRouter();
   const [detail, setDetail] = useState<DocumentDetail | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<Failure | null>(null);
   const [missing, setMissing] = useState(false);
   const [settled, setSettled] = useState(0);
   const [busy, setBusy] = useState<"replace" | "reindex" | null>(null);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<Failure | null>(null);
+  const [deleting, setDeleting] = useState<DeletableDocument[] | null>(null);
+  // Set once this page's document is deleted: the page then shows only the receipt.
+  const [deleted, setDeleted] = useState<DeletedSource[] | null>(null);
+  // The polls made for the summary, counted for one version number only.
+  const [insightPoll, setInsightPoll] = useState({ versionNo: 0, count: 0 });
   const detailRef = useRef<DocumentDetail | null>(null);
   const requestSeq = useRef(0);
   const appliedSeq = useRef(0);
@@ -66,7 +75,7 @@ export function DocumentHeader({ documentId }: { documentId: string }) {
         setDetail(null);
         setMissing(true);
       } else if (detailRef.current === null) {
-        setLoadError(messageOf(err));
+        setLoadError(toFailure(err));
       }
     } finally {
       setSettled((n) => n + 1);
@@ -77,14 +86,32 @@ export function DocumentHeader({ documentId }: { documentId: string }) {
     void refresh();
   }, [refresh]);
 
-  // Chained timeouts: the next poll starts 2 s after the previous one settles, and only while the newest version is processing.
+  // Chained timeouts: the next poll starts 2 s after the previous one settles. The page polls while the
+  // newest version is processing, and while an active version still has no summary (at most 30 such polls).
   const latest = detail?.versions[0] ?? null;
   const processing = latest !== null && isProcessing(latest.status);
+  const awaitingInsights =
+    detail !== null &&
+    detail.hasActiveVersion &&
+    (detail.insights === null || detail.insights.status === "pending");
+  const insightPolls =
+    detail !== null && insightPoll.versionNo === detail.versionNo ? insightPoll.count : 0;
+  const waitingForInsights = awaitingInsights && insightPolls < MAX_INSIGHT_POLLS;
+  const polling = deleted === null && (processing || waitingForInsights);
   useEffect(() => {
-    if (!processing) return;
-    const timer = setTimeout(() => void refresh(), POLL_MS);
+    if (!polling || detail === null) return;
+    const { versionNo } = detail;
+    const timer = setTimeout(() => {
+      if (awaitingInsights) {
+        setInsightPoll((p) => ({
+          versionNo,
+          count: (p.versionNo === versionNo ? p.count : 0) + 1,
+        }));
+      }
+      void refresh();
+    }, POLL_MS);
     return () => clearTimeout(timer);
-  }, [processing, detail, settled, refresh]);
+  }, [polling, awaitingInsights, detail, settled, refresh]);
 
   async function run(kind: "replace" | "reindex", action: () => Promise<unknown>) {
     if (busyRef.current) return;
@@ -99,7 +126,7 @@ export function DocumentHeader({ documentId }: { documentId: string }) {
         window.location.assign("/sign-in");
         return;
       }
-      setActionError(messageOf(err));
+      setActionError(toFailure(err));
     } finally {
       busyRef.current = false;
       setBusy(null);
@@ -112,12 +139,30 @@ export function DocumentHeader({ documentId }: { documentId: string }) {
     if (file === null) return;
     const problem = fileProblem(file);
     if (problem) {
-      setActionError(problem);
+      setActionError({ message: problem, requestId: null });
       return;
     }
     void run("replace", () => uploadDocument(file, documentId));
   }
 
+  async function askAboutDocument() {
+    try {
+      const id = await startChat([documentId]);
+      router.push(`/chat/${encodeURIComponent(id)}`);
+    } catch (err) {
+      setActionError(toFailure(err));
+    }
+  }
+
+  function onDeleted(documents: DeletableDocument[], receiptIds: string[]) {
+    const [only] = documents;
+    setDeleting(null);
+    setDeleted([{ key: 1, name: only ? only.title : "", receiptIds }]);
+  }
+
+  if (deleted !== null) {
+    return <DeletionReceipts deleted={deleted} focusToken={1} />;
+  }
   if (missing) {
     return (
       <Alert variant="destructive">
@@ -129,7 +174,9 @@ export function DocumentHeader({ documentId }: { documentId: string }) {
     if (loadError === null) return <p className="text-muted-foreground">Loading document…</p>;
     return (
       <Alert variant="destructive" className="flex flex-col items-start gap-3">
-        <AlertDescription>{loadError}</AlertDescription>
+        <AlertDescription>
+          <FailureText failure={loadError} />
+        </AlertDescription>
         <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
           Try again
         </Button>
@@ -165,6 +212,14 @@ export function DocumentHeader({ documentId }: { documentId: string }) {
         <Button
           type="button"
           variant="outline"
+          disabled={!detail.hasActiveVersion}
+          onClick={() => void askAboutDocument()}
+        >
+          Ask
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
           disabled={locked}
           onClick={() => inputRef.current?.click()}
         >
@@ -177,6 +232,13 @@ export function DocumentHeader({ documentId }: { documentId: string }) {
           onClick={() => void run("reindex", () => reindexDocument(documentId))}
         >
           Re-index
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => setDeleting([{ id: documentId, title: detail.title }])}
+        >
+          Delete
         </Button>
         <input
           ref={inputRef}
@@ -193,7 +255,9 @@ export function DocumentHeader({ documentId }: { documentId: string }) {
         <div aria-live="polite" className="not-empty:mt-3">
           {actionError !== null && (
             <Alert variant="destructive">
-              <AlertDescription>{actionError}</AlertDescription>
+              <AlertDescription>
+                <FailureText failure={actionError} />
+              </AlertDescription>
             </Alert>
           )}
         </div>
@@ -201,6 +265,7 @@ export function DocumentHeader({ documentId }: { documentId: string }) {
         <p
           role="status"
           aria-live="polite"
+          aria-label="Version status"
           className="text-sm text-muted-foreground not-empty:mt-3"
         >
           {statusText || null}
@@ -216,6 +281,17 @@ export function DocumentHeader({ documentId }: { documentId: string }) {
           </Alert>
         )}
       </div>
+
+      <div className="mt-8 flex flex-col gap-8">
+        <DocumentDetails detail={detail} />
+        <DocumentInsights documentId={documentId} detail={detail} waiting={waitingForInsights} />
+      </div>
+
+      <DeleteDialog
+        documents={deleting}
+        onClose={() => setDeleting(null)}
+        onDeleted={onDeleted}
+      />
     </div>
   );
 }

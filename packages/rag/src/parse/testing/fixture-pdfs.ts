@@ -547,7 +547,8 @@ export function makeGrayPng(width: number, height: number): Buffer {
 }
 
 /** One page per entry, each image over the whole page, with an optional line of text; not committed. */
-export function makeImagePdf(pages: Buffer[][], text?: string): Promise<Uint8Array> {
+/** A data URI used on several pages is stored once, as one shared image object. */
+export function makeImagePdf(pages: (Buffer | string)[][], text?: string): Promise<Uint8Array> {
   return renderPdf((doc) => {
     for (const images of pages) {
       doc.addPage();

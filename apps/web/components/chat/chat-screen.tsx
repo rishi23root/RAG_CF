@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Conversation, DocumentSummary, Scope } from "@docchat/shared";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { listDocuments } from "@/components/library/api";
+import { takePendingQuestion } from "@/components/library/pending-question";
 import {
   ChatFailure,
   createConversation,
@@ -90,6 +91,7 @@ export function ChatScreen() {
     reset();
     if (!pathId) return;
     const current = epoch.current;
+    const first = takePendingQuestion(pathId);
     setLoading(true);
     getConversation(pathId)
       .then((detail) => {
@@ -97,6 +99,7 @@ export function ChatScreen() {
         savedScope.current = fromScope(detail.conversation.scope);
         setScope(savedScope.current);
         setMessages(detail.messages.map(fromHistory));
+        if (first) void ask(first);
       })
       .catch((err: unknown) => {
         if (current !== epoch.current) return;
