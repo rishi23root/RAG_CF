@@ -25,3 +25,9 @@ Places where an AI suggestion was wrong: what it suggested, how it was caught, t
 - **Suggested:** the built viewer scrolled to the highlight in `onRenderSuccess`, which reports the canvas, not the text layer that holds the highlight.
 - **Caught:** review of the diff, checked against the `react-pdf` source.
 - **Fix:** scroll in `onRenderTextLayerSuccess`.
+
+## 11 Dec 2026: isolation probe that passed without probing (T-27)
+
+- **Suggested:** the eval's two-account probe turned a failed request into "no citations" and counted only the leaks it saw, so it could report 0 leaked without having probed.
+- **Caught:** review of the diff before the PR.
+- **Fix:** `countLeaks` reports "not run" unless every check answers as expected, and a seen leak always counts (`eval/isolation.ts`).
