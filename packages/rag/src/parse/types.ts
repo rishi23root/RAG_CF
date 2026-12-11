@@ -15,6 +15,8 @@ export interface RawPage {
   width: number;
   height: number;
   scanned: boolean;
+  /** Set when the page's images are too large to decode; only its text was read. */
+  imagesSkipped?: boolean;
   items: TextItem[];
 }
 
@@ -46,4 +48,6 @@ export interface ParsedPage {
   markdown: string;
   blocks: Block[];
   scanned: boolean;
+  /** Set by `parseDocument` when a PDF page's content could not be read. */
+  empty?: boolean;
 }

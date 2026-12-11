@@ -1,13 +1,13 @@
 import { LIMITS } from "@docchat/shared";
 import { getDocumentProxy, getMeta, inspectPages } from "unpdf";
 import { PdfParseError } from "./errors";
+import { MAX_PAGE_IMAGE_PIXELS, pageImagePixels } from "./page-images";
 import type { RawPage, TextItem } from "./types";
 
 /** A page with fewer text characters than this, and enough image cover, is a scan. */
 export const SCANNED_MAX_TEXT_CHARS = 30;
 /** Fraction of the page covered by images at or above which a sparse page is a scan. */
 export const SCANNED_MIN_IMAGE_COVERAGE = 0.5;
-
 export interface ReadPdfOptions {
   /** 1-based page numbers to read, in the order given. Default: every page. */
   pages?: number[];
@@ -22,7 +22,7 @@ function isPasswordException(error: unknown): boolean {
 
 async function openDocument(bytes: Uint8Array): Promise<PdfDocument> {
   try {
-    return await getDocumentProxy(bytes, { verbosity: 0 });
+    return await getDocumentProxy(bytes, { verbosity: 0, maxImageSize: MAX_PAGE_IMAGE_PIXELS });
   } catch (error) {
     if (isPasswordException(error)) {
       throw new PdfParseError("ENCRYPTED_PDF", "The PDF is encrypted or password-protected.");
@@ -69,8 +69,9 @@ async function readTextItems(page: PdfPage): Promise<TextItem[]> {
 }
 
 async function readPage(pdf: PdfDocument, pageNumber: number): Promise<RawPage> {
-  const inspected = await inspectPages(pdf, { pages: [pageNumber] });
-  const info = inspected.pages[0];
+  const imagesSkipped = (await pageImagePixels(pdf, pageNumber)) > MAX_PAGE_IMAGE_PIXELS;
+  // Inspecting reads the page's operator list, which is what decodes its images.
+  const info = imagesSkipped ? undefined : (await inspectPages(pdf, { pages: [pageNumber] })).pages[0];
   const scanned =
     info !== undefined &&
     info.textLength < SCANNED_MAX_TEXT_CHARS &&
@@ -84,6 +85,7 @@ async function readPage(pdf: PdfDocument, pageNumber: number): Promise<RawPage> 
       width: x1 - x0,
       height: y1 - y0,
       scanned,
+      ...(imagesSkipped && { imagesSkipped }),
       items: scanned ? [] : await readTextItems(page),
     };
   } finally {

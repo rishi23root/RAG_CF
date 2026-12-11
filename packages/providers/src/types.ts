@@ -1,5 +1,9 @@
 export interface AiBinding {
   run(model: string, inputs: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown>;
+  toMarkdown?(
+    file: { name: string; blob: Blob },
+    options?: { conversionOptions?: { pdf?: { metadata?: boolean } } },
+  ): Promise<unknown>;
 }
 
 export interface ChatMessage {
@@ -36,10 +40,15 @@ export interface OcrProvider {
   transcribe(image: Uint8Array, mimeType?: string): Promise<string>;
 }
 
+export interface MarkdownConverter {
+  toMarkdown(bytes: Uint8Array, mimeType: string): Promise<string>;
+}
+
 export interface Providers {
   embedder: EmbeddingProvider;
   reranker: Reranker;
   chat: ChatModel;
   fallbackChat: ChatModel;
   ocr: OcrProvider;
+  converter: MarkdownConverter;
 }
