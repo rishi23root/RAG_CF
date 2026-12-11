@@ -219,6 +219,21 @@ describe("POST /api/sources", { timeout: 30_000 }, () => {
     expect(await rows("SELECT id FROM sources WHERE workspace_id = ? AND type = 'url'", user.workspaceId)).toHaveLength(0);
   });
 
+  it("refuses an address that is too long once encoded: 400 with the message, no source and no sync", async () => {
+    const user = await newUser();
+    const syncStart = vi.spyOn(env.SYNC_WF, "create");
+    // 824 characters typed; each space is encoded as %20, so the normalised address is over 2048.
+    const res = await createSource(user, `https://docs.example.com/guide?q=${" ".repeat(800)}x`);
+
+    expect(res.status).toBe(400);
+    expect(ApiErrorSchema.parse(await res.json()).error.message).toBe(
+      "This web address is too long. The limit is 2048 characters after special characters are encoded.",
+    );
+    expect(await rows("SELECT id FROM sources WHERE workspace_id = ? AND type = 'url'", user.workspaceId)).toHaveLength(0);
+    expect(syncStart).not.toHaveBeenCalled();
+    syncStart.mockRestore();
+  });
+
   it("imports a page as a document with page chrome removed, and lists the source", async () => {
     const user = await newUser();
     const w = await watchWorkflows();
