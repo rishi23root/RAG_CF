@@ -37,3 +37,4 @@ ADR-001 to ADR-008 were written after the fact, from SRS 9.1 and the code. Some 
 | [ADR-026-privacy-hardening.md](ADR-026-privacy-hardening.md) | Privacy hardening | Accepted |
 | [ADR-028-ci-and-remote-suites.md](ADR-028-ci-and-remote-suites.md) | CI, the gitleaks hook and the remote suites | Accepted |
 | [ADR-030-deploy-seed-and-smoke.md](ADR-030-deploy-seed-and-smoke.md) | One-command deploy, demo seed and smoke test | Accepted |
+| [ADR-031-activation-records-version-and-local-reranker.md](ADR-031-activation-records-version-and-local-reranker.md) | Activation records the version number; local mode reranks by shared words | Accepted |
