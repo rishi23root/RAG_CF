@@ -1,11 +1,11 @@
 const points = [
   "Your documents live in your own workspace. Search, answers and file downloads are limited to it, so other accounts cannot reach them.",
   "To read, search and answer, DocChat processes your documents on Cloudflare, including with AI models on Cloudflare Workers AI.",
-  "DocChat's logs hold ids, counts and timings. They do not hold your document text, questions, answers, filenames or imported links.",
+  "DocChat's own log entries leave out your document text, questions, answers, filenames and imported links. The hosting platform's request logs record web addresses, which can include words you type into library search.",
   "The site loads no third-party analytics or trackers.",
   "When you delete a document, its stored files and passages are removed, chat answers that cite it are replaced with a notice, and you get a receipt. Cloudflare's database history can keep copies for up to 30 days.",
   "Deleting your account is not built yet.",
-  "Everyone with the shared demo login sees the same demo documents. Sign up for your own private workspace.",
+  "Everyone with the shared demo login uses one account. They see the same documents and chats, including anything you add or ask there. Sign up for your own private workspace.",
 ];
 
 export function Privacy() {
