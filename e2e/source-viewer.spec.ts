@@ -174,6 +174,7 @@ test("a table citation opens the cited PDF page with the row highlighted", async
   // The page number is set before its text layer is drawn, so wait for the highlight.
   await expect.poll(marks, { timeout: 30_000 }).toContain("TX-1045");
   const highlighted = await marks();
+  expect(highlighted).toContain("TX-1045");
   expect(highlighted).toContain("Software licence");
   expect(highlighted).not.toContain("TX-1044");
   expect(highlighted).not.toContain("TX-1046");
