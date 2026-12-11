@@ -1,0 +1,34 @@
+# ADR-030: Deploy, demo seed and smoke test
+
+**Status:** Proposed, 11 Dec 2026. T-28 (#34). SRS 8.3, FR-81, FR-82, NFR-ARCH-03.
+
+## Context
+
+A deploy has to run in one command: provision the resources, build, migrate, deploy, then check that the deployed app works. SRS 8.3 asks for a shared demo account with sample documents for reviewers, and for a smoke test after every deploy. The demo credentials must not be in the repository. None of this has run against Cloudflare yet.
+
+## Decision
+
+**(a) `pnpm run deploy`.** `pnpm deploy` is a built-in pnpm command, so the script is the `deploy` entry in `package.json` and is run with `pnpm run deploy`.
+
+**(b) The step order.** The script runs preflight, provisioning, the build, the secrets check, the migrations and the Worker deploy, then the seed, then the smoke test. On a first run the deploy goes before the migrations, because wrangler creates the D1 database on deploy. On later runs the migrations go first. The seed runs before the smoke test because the smoke test signs in as the demo account. SRS 8.3 lists the smoke test first, but it cannot pass without the account the seed creates.
+
+**(c) The seed runs on every deploy.** The seed is idempotent. It creates the account only when it is missing, uploads only the documents and versions that are missing, and waits for each one to be ready. Running it on every deploy keeps the demo documents in place, and a run that finds them complete changes nothing.
+
+**(d) The demo account is written directly to D1.** The seed inserts the user and credential rows itself, with Better Auth's `hashPassword`, loaded from the API package's own copy of `better-auth` so that the hash matches what the API verifies. It does not use the sign-up form, because sign-up needs a Turnstile challenge that a script cannot solve. No bypass endpoint is added. The email comes from `DEMO_SEED_EMAIL` and the password from `DEMO_SEED_PASSWORD`, so that the credentials stay out of the repository (SRS 8.3).
+
+**(e) The first deploy needs a Turnstile API token.** The deploy refuses to ship Cloudflare's public Turnstile test site key. So the first deploy must create the widget, which needs an API token with Turnstile Edit and the other account permissions listed in the README, exported together with the account id. Once the widget's site key is written into `wrangler.jsonc`, `wrangler login` is enough. The acceptance wording for T-28 says "after `wrangler login`". This differs for the first run only.
+
+**(f) `APP_URL` must be a public hostname, and local fakes are refused.** The preflight accepts `APP_URL` only if it is an `https` origin with no path, user name or password; a name with at least two labels and no trailing dot; not an IP address; and not under `.localhost`, `.local`, `.internal` or `.home.arpa`. A single-label host such as `localhost` is refused. `DOCCHAT_LOCAL_FAKES` is refused in `wrangler.jsonc` (top-level or environment `vars`) and as a Worker secret. The Worker uses local fakes only when that variable is `1` and `APP_URL` is localhost, so a deployment must never carry it.
+
+**(g) `wrangler whoami --json`.** The preflight uses the `--json` form, because plain `whoami` exits 0 when logged out in wrangler 4.172.1. Observed on the build machine while logged out: `whoami --json` exited 1, plain `whoami` exited 0.
+
+**(h) Smoke test flags.** `pnpm smoke --url <origin>` runs the steps in `scripts/smoke.ts`. `--local-fakes` is accepted only for a local URL. It skips the unanswerable-question step, because the local fake reranker gives every question's top candidate a score of 1.0, so nothing is refused locally (issue #98). Without the flag, and against any deployed URL, that step always runs.
+
+**(i) The sample corpus.** `demo/corpus` holds three documents of original Markdown written for this project and released under CC0: an annual operations report, an equipment manual, and a travel policy that exists in two versions (v1, then v2). The content is invented. `manifest.json` gives each document a stable upload name. The seed finds documents by that name, so a second run finds them and does not upload them again.
+
+## Consequences
+
+- None of this has run against Cloudflare. The first real deploy is the test, and the steps, their order or their messages may need changing after it.
+- Whether `wrangler secret put` accepts a Worker that does not exist yet has not been checked. The README asks for `BETTER_AUTH_SECRET` to be stored before the first deploy.
+- A wrong `DEMO_SEED_PASSWORD` for an existing account makes the seed's sign-in and the smoke test fail. After more than three sign-in attempts for one email within 15 minutes without a success, sign-in asks for a Turnstile pass (`apps/api/src/routes/auth.ts`), which the scripts cannot give. A retry must then wait for the window to clear.
+- Provisioning writes the site key into `wrangler.jsonc`. That change has to be reviewed and committed with the deploy.

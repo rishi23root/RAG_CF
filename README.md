@@ -8,13 +8,13 @@ Live URL: Not deployed yet. `https://<public-url>`
 Demo video (90 seconds): not made yet.
 <!-- GIF_VIDEO: put the 90-second demo GIF or video link here when it is made -->
 
-> **Status: not deployed.** Everything in this repository has run only on a local Worker, with fake models: hashed-word embeddings, a position-based reranker, a first-sentence answerer and a local vector store. No real answer quality, latency or cost has been measured. The remote isolation run (`pnpm test:remote`) has not been run. The shared demo account and sample corpus are not built yet. Read `eval/report.md` before drawing any conclusion about quality.
+> **Status: not deployed.** Everything in this repository has run only on a local Worker, with fake models: hashed-word embeddings, a position-based reranker, a first-sentence answerer and a local vector store. No real answer quality, latency or cost has been measured. The remote isolation run (`pnpm test:remote`) has not been run. The demo seed (`pnpm seed:demo`) and the sample corpus in `demo/corpus` exist. They have run only against the local Worker. Read `eval/report.md` before drawing any conclusion about quality.
 
 ## 2. Try it
 
 There is no public URL yet. After the first deploy, open the live URL and sign up at `/sign-up`. A password needs at least 10 characters.
 
-A shared demo login is planned for reviewers. It is not built yet, and its credentials will not be in this repository.
+Once the app is deployed and seeded, a shared demo login exists. Its credentials are shared only with reviewers, never in this repository. Anyone who signs in with it sees the same demo documents, so sign up for a private account to add your own.
 
 To try the local version, follow section 3. Then:
 
@@ -37,7 +37,7 @@ pnpm i && pnpm dev
 
 The app is at `http://localhost:8787` (use your `--port` value if you changed it). The first run creates `.dev.vars` (git-ignored) with a generated `BETTER_AUTH_SECRET`, applies the local database migrations and builds.
 
-- **Without `CLOUDFLARE_API_TOKEN`** no Cloudflare account is needed. Data stays under `.wrangler/state`. Workers AI and Vectorize are replaced by local stand-ins. Text, Markdown, CSV, HTML and PDFs with a text layer work; CSV and HTML go through a simple local converter. Word, Excel and OpenDocument files, and scanned pages, need Workers AI, so they fail locally.
+- **Without `CLOUDFLARE_API_TOKEN`** no Cloudflare account is needed. Data stays under `.wrangler/state`. Workers AI and Vectorize are replaced by local stand-ins. Text, Markdown, CSV, HTML and PDFs with a text layer work; CSV and HTML go through a simple local converter. Word and Excel files, and scanned pages, need Workers AI, so they fail locally.
 - **With `CLOUDFLARE_API_TOKEN`** (and `CLOUDFLARE_ACCOUNT_ID`) it first runs `pnpm provision`, then uses real Workers AI and the `docchat-chunks-dev` index (`env.dev` in `wrangler.jsonc`). `wrangler login` alone does not select this mode.
 - `pnpm dev --port <port> --persist-to <folder>` changes the port and where local data is kept.
 - To stop the local app, press Ctrl+C in the terminal that runs `pnpm dev`. Killing only the `pnpm` process can leave the `workerd` process running, which keeps the port in use.
@@ -47,27 +47,99 @@ The app is at `http://localhost:8787` (use your `--port` value if you changed it
 
 `pnpm deploy` is a built-in pnpm command, so this project uses `pnpm run deploy`.
 
-The steps below are the intended path. None of them has been run against Cloudflare yet.
+Nothing in this section has been run against Cloudflare yet. The steps describe what `scripts/deploy.ts` does.
 
-1. Export the token and the account id in your shell. The token needs these account permissions: Workers Scripts Edit, D1 Edit, Workers R2 Storage Edit, Vectorize Edit, Workers AI Read, Turnstile Edit. Remote commands read them from the shell, not from `.dev.vars`.
+Before the first run:
+
+1. Run `pnpm i`.
+2. Log in with `pnpm exec wrangler login`, or export the token and the account id in your shell. Remote commands read them from the shell, not from `.dev.vars`.
    ```sh
    export CLOUDFLARE_API_TOKEN=<token>
    export CLOUDFLARE_ACCOUNT_ID=<account id>
    ```
-2. Run `pnpm i`.
-3. Set `vars.APP_URL` in `wrangler.jsonc` to the public `https` URL. For a custom domain, first replace the placeholder hostname in the commented `routes` entry (`docchat.<domain-tbd>`) with the real hostname, then uncomment the entry. `pnpm provision` reads the hostname from that file, not from the shell, to create the Turnstile widget.
-4. Run `pnpm provision`. It creates the two Vectorize indexes (`docchat-chunks` and `docchat-chunks-dev`) with their metadata indexes, and the Turnstile widget. It stores the widget secret with `wrangler secret put` and writes the site key into `wrangler.jsonc`.
-5. Set the Better Auth secret: `pnpm exec wrangler secret put BETTER_AUTH_SECRET -c wrangler.jsonc`.
-6. Deploy: `APP_URL=https://<public-url> pnpm run deploy`.
+   The token needs these account permissions: Workers Scripts Edit, D1 Edit, Workers R2 Storage Edit, Vectorize Edit, Workers AI Read, Turnstile Edit.
+3. Install gitleaks 8.30.1 and put it on PATH. The deploy scans the working tree with it.
+4. Store the Better Auth secret once: `pnpm exec wrangler secret put BETTER_AUTH_SECRET -c wrangler.jsonc`. The Turnstile secret is stored by the provisioning step, not by you.
 
-`pnpm run deploy` checks the credentials and that `APP_URL` is a public `https` URL. It refuses to run if `DOCCHAT_LOCAL_FAKES` appears in `wrangler.jsonc`. It then runs `pnpm build`, applies the remote D1 migrations and runs `wrangler deploy`. On a first run it deploys before migrating, because the database is created by the deploy. It does **not** yet check the secrets or run a smoke test.
+On the first deploy, `wrangler login` alone is not enough. While `wrangler.jsonc` still holds Cloudflare's public Turnstile test site key, the deploy stops unless `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are exported, because provisioning needs them to create the widget. Once the widget's site key is in `wrangler.jsonc`, later runs need only `wrangler login`.
+
+Then deploy:
+
+```sh
+APP_URL=https://docchat.<account-subdomain>.workers.dev DEMO_SEED_EMAIL=<demo email> DEMO_SEED_PASSWORD=<demo password> pnpm run deploy
+```
+
+- `APP_URL` is the public `https` origin of the app.
+- `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD` are the demo account's login. The password is 10 to 128 characters. They are read from the environment and never written to the repository.
+
+The script runs these steps in this order. It stops at the first failure and prints one message.
+
+1. **Preflight.** It checks that:
+   - `APP_URL` is a public `https` origin: no path, user name or password; at least two labels and no trailing dot; not an IP address; not under `.localhost`, `.local`, `.internal` or `.home.arpa`. A single label such as `localhost` is refused.
+   - `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD` are set.
+   - `wrangler.jsonc` does not name `DOCCHAT_LOCAL_FAKES`, in its top-level `vars` or in any environment's `vars`.
+   - Node is 22 or newer, and the pnpm major version in `packageManager` (pnpm 12) is the one on PATH.
+   - `wrangler whoami --json` succeeds. Plain `whoami` exits 0 when logged out in wrangler 4.172.1, so the script does not use it.
+   - `pnpm check:config` passes.
+   - `gitleaks dir .` finds no secrets in the working tree.
+2. **Provision.** Existing resources are checked, not changed.
+   - Creates the Vectorize indexes `docchat-chunks` and `docchat-chunks-dev` (1024 dimensions, cosine) and their metadata indexes (`version_id`, `document_id`, `kind`), where they are missing. An index with another shape stops the deploy.
+   - Creates a Turnstile widget for the hostname of the `custom_domain` route if there is one, otherwise for the `APP_URL` hostname. This happens only while `wrangler.jsonc` still holds a test site key. The widget secret is stored as the Worker secret `TURNSTILE_SECRET_KEY`, and the site key is written into `wrangler.jsonc`. Review that diff before you commit it.
+3. **Build.** `pnpm run build`.
+4. **Secrets check.** It lists the Worker's secret names. For each required secret that is missing (`BETTER_AUTH_SECRET`, `TURNSTILE_SECRET_KEY`) it stops and prints the exact `wrangler secret put` command. It also stops if `DOCCHAT_LOCAL_FAKES` is a Worker secret.
+5. **Migrate and deploy.** It applies the remote D1 migrations and runs `wrangler deploy --var APP_URL:<origin>`. The `--var` replaces the `localhost` value that `wrangler.jsonc` keeps for local development. If the `docchat` database already exists, the migrations run first. On the first run the deploy runs first, because it creates the database.
+6. **Seed.** Runs the demo seed against the deployed origin (see below).
+7. **Smoke test.** Runs the smoke test against the deployed origin (see below).
+
+A re-run creates nothing twice: the indexes, the widget and the database already exist, the seed finds its documents, and the smoke test deletes its own upload and conversation. What a re-run adds is a new Worker version.
+
+To go back to the previous Worker version, run `pnpm exec wrangler rollback -c wrangler.jsonc`. This does not undo migrations.
+
+For a custom domain, the `routes` entry in `wrangler.jsonc` stays commented until the domain is known. Until then the `workers.dev` address is the public URL. To use a custom domain, replace the placeholder hostname in the commented `routes` entry (`docchat.<domain-tbd>`) with the real hostname, then uncomment the entry. Provisioning takes the hostname from that entry, not from the shell.
+
+### Demo account and smoke test
+
+`pnpm seed:demo [--url <origin>] [--persist-to <dir>]` creates the shared demo account and loads the sample corpus in `demo/corpus`. It needs `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD`.
+
+- It writes the account into D1 directly, with Better Auth's password hash from the API package. It does not use the sign-up form, so it needs no Turnstile check.
+- A `localhost`, `127.0.0.1` or `[::1]` URL writes to the local database under `--persist-to` (default `.wrangler/state`, the same default as `pnpm dev`). Any other URL writes to the remote database.
+- It signs in as the demo account and reads `demo/corpus/manifest.json`. A document that is not there yet is uploaded at its first version. Each later version is uploaded as a replacement, in order, and the seed waits for it to be ready. The travel policy is loaded as version 1, then version 2.
+- It is idempotent. A document that already has all its versions is left alone. A document that failed to process is reported with its error code, and the seed exits 1.
+- If the demo account already exists, its password is kept. `DEMO_SEED_PASSWORD` must then be that password, or the sign-in step fails.
+- It prints no email, password, hash, cookie or document text.
+
+`pnpm smoke --url <origin> [--local-fakes]` checks a running app end to end. It needs `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD`, and the demo account must already exist (run `pnpm seed:demo` first). It prints `ok` or `FAIL` for each step:
+
+1. `GET /api/health` returns 200.
+2. The spike paths `/api/spike/wf/ingest` and `/spike/wf?kind=ingest` return 404.
+3. `GET /api/dev/smoke` returns 404. This step is skipped for a local URL.
+4. Sign in as the demo account.
+5. Upload a small text file that contains a code unique to the run.
+6. The upload becomes ready.
+7. Ask a question the file answers. The answer is `answered` or `partial`, and it cites the uploaded document.
+8. Ask a question the documents do not answer. The answer is `refused`.
+9. Delete the upload. The deletion receipt is verified.
+10. Delete the conversation. A failure here is a warning only.
+
+The first failed step stops the run with exit code 1. The upload and the conversation are deleted if they still exist. A passing run exits 0.
+
+`--local-fakes` is accepted only for a local URL. It skips step 8, because the local fake reranker gives every question's top candidate a score of 1.0, so nothing is refused locally (issue #98). Without the flag, step 8 always runs.
+
+To try both on your machine, start `pnpm dev` in one terminal. In another, run:
+
+```sh
+DEMO_SEED_EMAIL=<demo email> DEMO_SEED_PASSWORD=<demo password> pnpm seed:demo --url http://localhost:8787
+DEMO_SEED_EMAIL=<demo email> DEMO_SEED_PASSWORD=<demo password> pnpm smoke --url http://localhost:8787 --local-fakes
+```
+
+Neither command has been run against Cloudflare.
 
 ### Configuration
 
 All infrastructure and deploy settings are in the single root config, `wrangler.jsonc`. There is no second wrangler config (`pnpm check:config` checks this).
 
 - Secret names (values are never in the repository): `BETTER_AUTH_SECRET`, `TURNSTILE_SECRET_KEY`. Locally they go in `.dev.vars` (see `.dev.vars.example`).
-- Shell variables for remote commands: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `APP_URL`.
+- Shell variables for remote commands and the demo seed: `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `APP_URL`, `DEMO_SEED_EMAIL`, `DEMO_SEED_PASSWORD`.
 - Non-secret variables in `wrangler.jsonc`: `APP_URL`, `LLM_MODEL`, `LLM_FALLBACK_MODEL`, `EMBED_MODEL`, `RERANK_MODEL`, `T_REFUSE` (0.20), `T_ANSWER` (0.45), `RERANK_MIN` (0.10), `TURNSTILE_SITE_KEY`. The optional `AI_GATEWAY_ID` is read from the environment if set.
 
 ## 4. How it works
@@ -211,7 +283,6 @@ Planned but not built yet:
 - Account deletion and a settings page. Password reset.
 - Answer feedback. The database column exists, but no route writes it.
 - Container parser fallback, and a version history panel.
-- The shared demo account and the sample corpus. `pnpm seed:demo` is listed in `package.json`, but `scripts/seed-demo.ts` does not exist, so do not run it.
 
 The planned document-library work is tracked as issue #28.
 
@@ -265,7 +336,7 @@ The insights figure is on the high side: the built insights step caps its input 
 
 ## 11. AI setup
 
-- [CLAUDE.md](CLAUDE.md) holds the rules the coding agents follow: workspace scoping, no content in logs, no chunk text in Vectorize metadata, grounded answers, delete means gone, and the infrastructure rules. Its command list describes the planned `pnpm deploy` with a secrets check and a smoke test after the deploy. Those two steps are not in `scripts/deploy.ts` yet; section 3 describes what the script does today, and the script is run as `pnpm run deploy`.
+- [CLAUDE.md](CLAUDE.md) holds the rules the coding agents follow: workspace scoping, no content in logs, no chunk text in Vectorize metadata, grounded answers, delete means gone, and the infrastructure rules. Its command list describes the planned `pnpm deploy` with a secrets check and a smoke test after the deploy. The script is run as `pnpm run deploy` (section 3).
 - [docs/ai-mistakes.md](docs/ai-mistakes.md) records where an AI suggestion was wrong, how it was caught and what changed.
 - `docs/ai-setup.md` (which tools did what, the prompts that mattered) is not written yet (issue #47).
 
@@ -280,7 +351,8 @@ packages/providers model interfaces and Workers AI implementations, with fakes
 packages/connectors URL and upload connectors, SSRF-safe fetch
 eval            golden set, harness, metrics and report (pnpm eval)
 e2e             Playwright tests (local browser flow, and the remote API suites)
-scripts         dev, deploy, provision, config check, fixtures
+scripts         dev, deploy, provision, demo seed, smoke test, config check, fixtures
+demo/corpus     sample documents for the shared demo account
 docs            architecture, decision records, SRS and task list
 fixtures        sample files for tests and the local run
 ```
@@ -298,6 +370,9 @@ Commands (from `package.json`):
 | `pnpm test:e2e` | Builds, applies local migrations, and runs `wrangler dev` on port 8788 with a test Turnstile secret and local fakes. No credentials. Not run in CI |
 | `pnpm test:remote` | A deployed URL in `E2E_BASE_URL` and two accounts (`REMOTE_A_EMAIL`, `REMOTE_A_PASSWORD`, `REMOTE_B_EMAIL`, `REMOTE_B_PASSWORD`). It stops with a message if they are missing. Hand-run only |
 | `pnpm eval` | Runs the golden set over HTTP and writes a report. Flags (from `eval/run.ts`): `--url <origin>` is the running app to test (default `http://localhost:8787`); `--fakes` labels the report as fake-model and, with `--sweep`, starts local Workers with fakes; `--sweep` measures each threshold setting on its own local Worker (`--port` default 8807, `--persist-to` default `.wrangler/state-27`) and needs `pnpm build` first; `--out <file>` sets the report path (default `eval/report.md`). Without `--out` it overwrites the committed `eval/report.md`; pass `--out` to keep it |
+| `pnpm run deploy` | A Cloudflare login (`wrangler login`, or `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`), `APP_URL`, `DEMO_SEED_EMAIL`, `DEMO_SEED_PASSWORD`, Node 22 or newer, and gitleaks 8.30.1 on PATH. Deploys to Cloudflare; not run against Cloudflare yet (section 3) |
+| `pnpm seed:demo` | `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD`. A local URL needs `pnpm dev` running on that port; any other URL needs the deployed app and a Cloudflare login (section 3) |
+| `pnpm smoke` | `--url <origin>`, `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD`, and the demo account already seeded. `--local-fakes` only for a local URL (section 3) |
 | `pnpm hooks:install` | Sets the git hooks path. The pre-commit hook needs gitleaks 8.30.1 on PATH |
 
 CI (`.github/workflows/ci.yml`) runs three jobs on every pull request and on pushes to `main`:

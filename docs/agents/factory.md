@@ -55,7 +55,7 @@
 - **Never touch:** `CLAUDE.md`, `docs/SRS.md`, `docs/TASKS.md`, unless the owner asks for that change
 - **High risk here:** workspace isolation, authentication, file access, quotas, document deletion
 - **Merge method:** merge (a merge commit); never force-push
-- **Release note:** deploy is by hand (`scripts/deploy.ts` is not written yet); a merge triggers nothing
+- **Release note:** deploy is by hand with `pnpm run deploy`; a merge triggers nothing
 
 ## Fleet
 
