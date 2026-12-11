@@ -1,5 +1,7 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { deploy } from "../deploy";
+import { deploy, snapshotFiles } from "../deploy";
 import { provision } from "../provision";
 import { missingCredentials } from "./credentials";
 import { run as realRun, type Runner } from "./run";
@@ -406,11 +408,20 @@ describe("deploy", () => {
   const DEPLOY_VAR = w(`deploy --var APP_URL:${ORIGIN}`);
   const MIGRATE = w("d1 migrations apply DB --remote");
   const BUILD = "pnpm run build";
-  const GITLEAKS = "gitleaks dir . --redact --no-banner";
+  const LS_FILES = "git ls-files -z --cached --others --exclude-standard";
+  const LISTED = ["apps/web/src/index.ts", "README.md", "deleted-but-tracked.txt"];
+  const SCAN_DIR = "/tmp/docchat-fake-scan";
+  const GITLEAKS = `gitleaks dir ${SCAN_DIR} --redact --no-banner`;
   const SEED = `pnpm exec tsx scripts/seed-demo.ts --url ${ORIGIN}`;
   const SMOKE = `pnpm exec tsx scripts/smoke.ts --url ${ORIGIN}`;
   const PACKAGE = JSON.stringify({ packageManager: "pnpm@12.21.0" });
-  const PREFLIGHT = ["pnpm --version", w("whoami --json"), "pnpm run check:config", GITLEAKS];
+  const PREFLIGHT = [
+    "pnpm --version",
+    w("whoami --json"),
+    "pnpm run check:config",
+    LS_FILES,
+    GITLEAKS,
+  ];
   const VECTORIZE_READS = [list, ...INDEXES.map(listMetadata)];
   const APP_URL_MESSAGE = "Set APP_URL to the public https URL of the deployment";
   const FAKES_MESSAGE = "DOCCHAT_LOCAL_FAKES must not be set in wrangler.jsonc";
@@ -445,10 +456,12 @@ describe("deploy", () => {
     const calls: string[] = [];
     const logs: string[] = [];
     const writes: string[] = [];
+    const snapshots: { files: string[]; dir: string; removed: boolean }[] = [];
     const runner: Runner = async (command, args, options) => {
       const line = [command, ...args].join(" ");
       calls.push(line);
       if (fail && line.includes(fail)) throw new Error(`Command failed: ${line}`);
+      if (command === "git") return LISTED.map((file) => `${file}\0`).join("");
       if (line.includes(" vectorize ")) return cloudflare.runner(command, args, options);
       if (command === "gitleaks") {
         if (gitleaks) throw gitleaks;
@@ -463,7 +476,11 @@ describe("deploy", () => {
         return JSON.stringify(databases.map((name) => ({ name })));
       }
       if (line.includes(" secret list ")) {
-        if (secrets === "fail") throw new Error("Command failed: no such Worker");
+        if (secrets === "fail") {
+          throw new Error(
+            "Command failed (exit 10): pnpm exec wrangler secret list\nAuthentication error",
+          );
+        }
         return JSON.stringify(secrets.map((name) => ({ name })));
       }
       return "";
@@ -476,6 +493,16 @@ describe("deploy", () => {
       readConfig: () => config,
       writeConfig: (text) => void writes.push(text),
       readPackage: () => PACKAGE,
+      snapshot: async (files) => {
+        const record = { files, dir: SCAN_DIR, removed: false };
+        snapshots.push(record);
+        return {
+          dir: SCAN_DIR,
+          remove: async () => {
+            record.removed = true;
+          },
+        };
+      },
       log: (message) => void logs.push(message),
       versions: { node: nodeVersion },
     });
@@ -483,7 +510,7 @@ describe("deploy", () => {
     const everything = [output, ...calls].join("\n");
     expect(everything).not.toContain(TOKEN);
     expect(everything).not.toContain(SEED_PASSWORD);
-    return { code, calls, output, writes, turnstile };
+    return { code, calls, output, writes, turnstile, snapshots };
   }
 
   it("migrates before deploying when the database exists, then seeds and smoke-tests", async () => {
@@ -501,6 +528,8 @@ describe("deploy", () => {
       SMOKE,
     ]);
     expect(result.output).toBe(`Deployed ${ORIGIN}`);
+    // Only the git-visible files are scanned, from a copy that is removed afterwards.
+    expect(result.snapshots).toEqual([{ files: LISTED, dir: SCAN_DIR, removed: true }]);
   });
 
   it("deploys first when the database does not exist yet", async () => {
@@ -546,6 +575,16 @@ describe("deploy", () => {
     "https://db.internal",
     "https://printer.home.arpa",
     "https://intranet",
+    "https://router.lan",
+    "https://nas.home",
+    "https://app.corp",
+    "https://x.test",
+    "https://x.example",
+    "https://a.intranet",
+    "https://a.private",
+    "https://printer.localdomain",
+    "https://a.invalid",
+    "https://a.in-addr.arpa",
     "https://user@docchat.example.com",
     "https://docchat.example.com/chat",
   ])("refuses a non-public APP_URL (%j) before running anything", async (appUrl) => {
@@ -553,6 +592,11 @@ describe("deploy", () => {
     expect(result.code).toBe(1);
     expect(result.output).toContain(APP_URL_MESSAGE);
     expect(result.calls).toEqual([]);
+  });
+
+  it("accepts a public name whose last label is not a private suffix", async () => {
+    const result = await runDeploy({ env: { ...DEPLOY_ENV, APP_URL: ORIGIN } });
+    expect(result.code).toBe(0);
   });
 
   it("deploys with the origin of an APP_URL with a trailing slash", async () => {
@@ -636,6 +680,7 @@ describe("deploy", () => {
       "gitleaks is not on PATH. Install gitleaks 8.30.1 (https://github.com/gitleaks/gitleaks), then deploy again.",
     );
     expect(result.calls.at(-1)).toBe(GITLEAKS);
+    expect(result.snapshots.map((snapshot) => snapshot.removed)).toEqual([true]);
   });
 
   it("stops when gitleaks finds secrets", async () => {
@@ -645,6 +690,19 @@ describe("deploy", () => {
       "gitleaks found possible secrets in the working tree; fix them before deploying.",
     );
     expect(result.calls.at(-1)).toBe(GITLEAKS);
+    expect(result.snapshots.map((snapshot) => snapshot.removed)).toEqual([true]);
+    expect(result.calls).not.toContain(DEPLOY_VAR);
+  });
+
+  it("copies only the listed files that exist, into a directory that is then removed", async () => {
+    const snapshot = await snapshotFiles(["package.json", "no-such-file-here.txt"]);
+    try {
+      expect(existsSync(join(snapshot.dir, "package.json"))).toBe(true);
+      expect(existsSync(join(snapshot.dir, "no-such-file-here.txt"))).toBe(false);
+    } finally {
+      await snapshot.remove();
+    }
+    expect(existsSync(snapshot.dir)).toBe(false);
   });
 
   it("prints the exact put command for a missing secret and deploys nothing", async () => {
@@ -660,15 +718,16 @@ describe("deploy", () => {
     expect(result.calls).not.toContain(MIGRATE);
   });
 
-  it("prints both put commands when the secret list fails (no Worker yet)", async () => {
+  it("stops when the secret list fails, rather than treating it as an empty Worker", async () => {
     const result = await runDeploy({ secrets: "fail" });
     expect(result.code).toBe(1);
-    expect(result.output.split("\n")).toEqual([
-      "Missing Worker secret(s). Run:",
-      "pnpm exec wrangler secret put BETTER_AUTH_SECRET -c wrangler.jsonc",
-      "pnpm exec wrangler secret put TURNSTILE_SECRET_KEY -c wrangler.jsonc",
-    ]);
+    expect(result.output).toBe(
+      "Could not list the Worker's secrets (Command failed (exit 10): pnpm exec wrangler secret list). " +
+        "Store BETTER_AUTH_SECRET first with `pnpm exec wrangler secret put BETTER_AUTH_SECRET -c wrangler.jsonc` " +
+        "(this also creates the Worker), then deploy again.",
+    );
     expect(result.calls).not.toContain(DEPLOY_VAR);
+    expect(result.calls).not.toContain(MIGRATE);
   });
 
   it("refuses to provision the test key without a Cloudflare token, and builds nothing", async () => {

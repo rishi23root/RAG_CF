@@ -14,6 +14,7 @@ import {
   ApiCallError,
   createClient,
   demoCredentials,
+  isLocalHost,
   READY_TIMEOUT_MS,
   type AppClient,
   type FetchLike,
@@ -23,9 +24,8 @@ import type { Env } from "./infra/credentials";
 import { isEntryPoint, run as realRun, wrangler, type Runner } from "./infra/run";
 
 const DEFAULT_URL = "http://localhost:8787";
-// The hosts `pnpm dev` serves: their database is the local one that `pnpm dev` migrates (see scripts/dev.ts).
-const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 const DEFAULT_PERSIST = ".wrangler/state";
+const DEMO_EMAIL_MARK = "[demo email]";
 const CORPUS_DIR = fileURLToPath(new URL("../demo/corpus", import.meta.url));
 
 const manifestSchema = z.array(
@@ -101,17 +101,44 @@ async function seed(args: string[], deps: SeedDeps): Promise<number> {
     JSON.parse(readFileSync(join(deps.corpusDir, "manifest.json"), "utf8")),
   );
 
-  const local = LOCAL_HOSTS.includes(url.hostname);
-  const target = local
+  const target = isLocalHost(url.hostname)
     ? ["--local", "--env", "dev", "--persist-to", values["persist-to"] ?? DEFAULT_PERSIST]
     : ["--remote"];
-  /** Runs SQL from a file in a fresh folder, so the statements (which hold the hash) never reach a command line. */
-  async function execute(sql: string): Promise<string> {
+
+  /**
+   * One `d1 execute`. Every error is redacted first: wrangler echoes its arguments, and the lookup carries the email.
+   * The redacted message is what propagates.
+   */
+  async function d1(extra: string[]): Promise<string> {
+    try {
+      return await wrangler(deps.run, ["d1", "execute", "DB", ...target, "--json", ...extra]);
+    } catch (error) {
+      // Only the redacted message is ever printed. The cause is attached because the lint rule asks for it; no code
+      // reads it, so it does not reach the log.
+      const message = redactEmail(error instanceof Error ? error.message : String(error), email);
+      throw new Error(message, { cause: error });
+    }
+  }
+
+  /**
+   * Reads and writes with `--command`, which returns the rows (also on --remote). The SQL holds no secret.
+   */
+  async function command(sql: string): Promise<string> {
+    return d1(["--command", sql]);
+  }
+
+  /**
+   * Runs the INSERTs that hold the password hash, from a file in a fresh 0600 folder so the hash never reaches a
+   * command line. On --remote, wrangler sends a file through D1's import API, which returns a summary rather than
+   * rows and locks the database while it runs. So its output is checked for success only. That path runs once, and
+   * only when the account is created.
+   */
+  async function importFile(sql: string): Promise<void> {
     const dir = mkdtempSync(join(deps.tmpRoot, "docchat-seed-"));
     try {
       const file = join(dir, "statements.sql");
       writeFileSync(file, sql, { mode: 0o600 });
-      return await wrangler(deps.run, ["d1", "execute", "DB", ...target, "--json", "--file", file]);
+      await d1(["--file", file]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -123,7 +150,7 @@ async function seed(args: string[], deps: SeedDeps): Promise<number> {
     )
     .parse(
       JSON.parse(
-        await execute(`SELECT id, is_demo FROM "user" WHERE email = '${sqlText(email)}';`),
+        await command(`SELECT id, is_demo FROM "user" WHERE email = '${sqlText(email)}';`),
       ),
     )
     .flatMap((statement) => statement.results)[0];
@@ -134,7 +161,7 @@ async function seed(args: string[], deps: SeedDeps): Promise<number> {
     const now = new Date().toISOString(); // Better Auth writes dates as ISO-8601 text on SQLite (factory.mjs)
     const betterAuth = deps.crypto ?? (await loadBetterAuthCrypto());
     const hash = await betterAuth.hashPassword(password);
-    await execute(
+    await importFile(
       [
         `INSERT INTO "user" ("id", "name", "email", "emailVerified", "image", "createdAt", "updatedAt", "is_demo") VALUES ('${userId}', 'Demo', '${sqlText(email)}', 0, NULL, '${now}', '${now}', 1);`,
         `INSERT INTO "account" ("id", "accountId", "providerId", "userId", "password", "createdAt", "updatedAt") VALUES ('${accountId}', '${userId}', 'credential', '${userId}', '${sqlText(hash)}', '${now}', '${now}');`,
@@ -142,7 +169,7 @@ async function seed(args: string[], deps: SeedDeps): Promise<number> {
     );
   } else if (found.is_demo !== 1) {
     // An account that already existed keeps its password: only the flag changes.
-    await execute(`UPDATE "user" SET is_demo = 1 WHERE id = '${sqlText(found.id)}';`);
+    await command(`UPDATE "user" SET is_demo = 1 WHERE id = '${sqlText(found.id)}';`);
   }
 
   const client = createClient(origin, deps.fetch, deps.sleep);
@@ -242,6 +269,11 @@ async function addVersions(
 /** Escapes a value for a single-quoted SQL string literal. */
 function sqlText(value: string): string {
   return value.replaceAll("'", "''");
+}
+
+/** Replaces the email, and its SQL-escaped form, in an error message. */
+function redactEmail(message: string, email: string): string {
+  return message.replaceAll(sqlText(email), DEMO_EMAIL_MARK).replaceAll(email, DEMO_EMAIL_MARK);
 }
 
 if (isEntryPoint(import.meta.url)) {

@@ -2,6 +2,9 @@
 // Needs a Cloudflare login (`wrangler login`, or CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID),
 // APP_URL (the public https origin) and DEMO_SEED_EMAIL and DEMO_SEED_PASSWORD.
 import { readFileSync, writeFileSync } from "node:fs";
+import { copyFile, lstat, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import ts from "typescript";
 import { z } from "zod";
@@ -13,8 +16,22 @@ import { provisionVectorize } from "./infra/vectorize";
 const DATABASE = "docchat";
 const NODE_MIN_MAJOR = 22;
 const DEMO_VARS = ["DEMO_SEED_EMAIL", "DEMO_SEED_PASSWORD"];
-// Hostnames under these suffixes resolve only on a private network.
-const PRIVATE_SUFFIXES = [".localhost", ".local", ".internal", ".home.arpa"];
+// Hostnames under these suffixes are private, reserved or local-only names, never public ones.
+const PRIVATE_SUFFIXES = [
+  ".localhost",
+  ".local",
+  ".localdomain",
+  ".internal",
+  ".lan",
+  ".home",
+  ".corp",
+  ".intranet",
+  ".private",
+  ".test",
+  ".invalid",
+  ".example",
+  ".arpa",
+];
 // The Worker picks local fakes only when this var is "1" and APP_URL is localhost. A deployment
 // must never carry it, so the config and the Worker secrets are checked before anything runs.
 const LOCAL_FAKES = "DOCCHAT_LOCAL_FAKES";
@@ -30,10 +47,14 @@ const databaseList = z.array(z.object({ name: z.string() }));
 const secretList = z.array(z.object({ name: z.string() }));
 const packageJson = z.object({ packageManager: z.string() });
 
+// A directory holding copies of the scanned files, and how to remove it.
+type Snapshot = { dir: string; remove: () => Promise<void> };
+
 type Deps = {
   env: Env;
   run: Runner;
   fetch: typeof fetch;
+  snapshot: (files: string[]) => Promise<Snapshot>;
   sleep: (ms: number) => Promise<unknown>;
   readConfig: () => string;
   writeConfig: (text: string) => void;
@@ -102,7 +123,8 @@ async function checkVersions({ run, readPackage, versions = process.versions }: 
   }
 }
 
-async function checkTools({ run }: Deps) {
+async function checkTools(deps: Deps) {
+  const { run } = deps;
   try {
     // `--json` makes whoami exit non-zero when logged out; plain whoami exits 0.
     await wrangler(run, ["whoami", "--json"]);
@@ -113,8 +135,24 @@ async function checkTools({ run }: Deps) {
     );
   }
   await run("pnpm", ["run", "check:config"], { inherit: true });
+  await scanForSecrets(deps);
+}
+
+/**
+ * Scans the files git knows about, not the whole tree: ignored output such as .next and the
+ * generated .dev.vars would otherwise be reported on every run.
+ */
+async function scanForSecrets({ run, snapshot }: Deps) {
+  const listing = await run("git", [
+    "ls-files",
+    "-z",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+  ]);
+  const scanned = await snapshot(listing.split("\0").filter((file) => file !== ""));
   try {
-    await run("gitleaks", ["dir", ".", "--redact", "--no-banner"], { inherit: true });
+    await run("gitleaks", ["dir", scanned.dir, "--redact", "--no-banner"], { inherit: true });
   } catch (error) {
     if (isNotFound(error)) {
       throw new Error(
@@ -128,7 +166,32 @@ async function checkTools({ run }: Deps) {
         cause: error,
       },
     );
+  } finally {
+    await scanned.remove();
   }
+}
+
+/** Copies the listed regular files that still exist into a fresh temp directory, keeping their paths. */
+export async function snapshotFiles(files: string[]): Promise<Snapshot> {
+  const dir = await mkdtemp(join(tmpdir(), "docchat-gitleaks-"));
+  const remove = () => rm(dir, { recursive: true, force: true });
+  try {
+    for (const file of files) {
+      // A tracked file deleted from disk is skipped; any other error fails the scan.
+      const stats = await lstat(file).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return undefined;
+        throw error;
+      });
+      // Symlinks and submodule directories are not copied.
+      if (!stats?.isFile()) continue;
+      await mkdir(dirname(join(dir, file)), { recursive: true });
+      await copyFile(file, join(dir, file));
+    }
+  } catch (error) {
+    await remove();
+    throw error;
+  }
+  return { dir, remove };
 }
 
 /** Creates the Vectorize resources and, when the site key is still a test key, the Turnstile widget. */
@@ -156,11 +219,15 @@ async function provisionAll(deps: Deps, origin: string, config: Config) {
 
 /** Refuses DOCCHAT_LOCAL_FAKES as a Worker secret and lists the required secrets that are missing. */
 async function checkSecrets({ run }: Deps, config: Config) {
-  // A Worker that does not exist yet has no secrets.
-  const listed = await wrangler(run, ["secret", "list", "--format", "json"]).then(
-    (text) => secretList.parse(JSON.parse(text)),
-    () => [],
+  const text = await wrangler(run, ["secret", "list", "--format", "json"]).catch(
+    (error: unknown) => {
+      // A brand-new Worker has no secrets yet, so the first secret must be stored by hand.
+      throw new Error(
+        `Could not list the Worker's secrets (${firstLine(error)}). Store BETTER_AUTH_SECRET first with \`pnpm exec wrangler secret put BETTER_AUTH_SECRET -c wrangler.jsonc\` (this also creates the Worker), then deploy again.`,
+      );
+    },
   );
+  const listed = secretList.parse(JSON.parse(text));
   const names = listed.map((secret) => secret.name);
   if (names.includes(LOCAL_FAKES)) {
     throw new Error(
@@ -215,6 +282,12 @@ function isNotFound(error: unknown): boolean {
   return error instanceof Error && "code" in error && error.code === "ENOENT";
 }
 
+/** The first line of an error; run.ts has already redacted credentials from it. */
+function firstLine(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.split("\n")[0] ?? "";
+}
+
 if (isEntryPoint(import.meta.url)) {
   process.exitCode = await deploy({
     env: process.env,
@@ -224,6 +297,7 @@ if (isEntryPoint(import.meta.url)) {
     readConfig: () => readFileSync("wrangler.jsonc", "utf8"),
     writeConfig: (text) => writeFileSync("wrangler.jsonc", text),
     readPackage: () => readFileSync("package.json", "utf8"),
+    snapshot: snapshotFiles,
     log: (message) => console.log(message),
   });
 }

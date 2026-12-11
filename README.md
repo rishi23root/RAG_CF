@@ -58,8 +58,8 @@ Before the first run:
    export CLOUDFLARE_ACCOUNT_ID=<account id>
    ```
    The token needs these account permissions: Workers Scripts Edit, D1 Edit, Workers R2 Storage Edit, Vectorize Edit, Workers AI Read, Turnstile Edit.
-3. Install gitleaks 8.30.1 and put it on PATH. The deploy scans the working tree with it.
-4. Store the Better Auth secret once: `pnpm exec wrangler secret put BETTER_AUTH_SECRET -c wrangler.jsonc`. The Turnstile secret is stored by the provisioning step, not by you.
+3. Install gitleaks 8.30.1 and put it on PATH. The deploy scans the files git would commit with it: tracked files, and untracked files that are not ignored. Build output and `.dev.vars` are not scanned.
+4. Store the Better Auth secret once: `pnpm exec wrangler secret put BETTER_AUTH_SECRET -c wrangler.jsonc`. This also creates the Worker. The Turnstile secret is stored by the provisioning step, not by you.
 
 On the first deploy, `wrangler login` alone is not enough. While `wrangler.jsonc` still holds Cloudflare's public Turnstile test site key, the deploy stops unless `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are exported, because provisioning needs them to create the widget. Once the widget's site key is in `wrangler.jsonc`, later runs need only `wrangler login`.
 
@@ -75,18 +75,18 @@ APP_URL=https://docchat.<account-subdomain>.workers.dev DEMO_SEED_EMAIL=<demo em
 The script runs these steps in this order. It stops at the first failure and prints one message.
 
 1. **Preflight.** It checks that:
-   - `APP_URL` is a public `https` origin: no path, user name or password; at least two labels and no trailing dot; not an IP address; not under `.localhost`, `.local`, `.internal` or `.home.arpa`. A single label such as `localhost` is refused.
+   - `APP_URL` is a public `https` origin: no path, user name or password; at least two labels and no trailing dot; not an IP address; and its last label is not one of `localhost`, `localdomain`, `local`, `internal`, `lan`, `home`, `corp`, `intranet`, `private`, `test`, `invalid`, `example` or `arpa`. A single label such as `localhost` is refused.
    - `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD` are set.
    - `wrangler.jsonc` does not name `DOCCHAT_LOCAL_FAKES`, in its top-level `vars` or in any environment's `vars`.
    - Node is 22 or newer, and the pnpm major version in `packageManager` (pnpm 12) is the one on PATH.
    - `wrangler whoami --json` succeeds. Plain `whoami` exits 0 when logged out in wrangler 4.172.1, so the script does not use it.
    - `pnpm check:config` passes.
-   - `gitleaks dir .` finds no secrets in the working tree.
+   - `gitleaks` finds no secrets in the files git would commit. It scans a temporary copy of those files, which is removed afterwards.
 2. **Provision.** Existing resources are checked, not changed.
    - Creates the Vectorize indexes `docchat-chunks` and `docchat-chunks-dev` (1024 dimensions, cosine) and their metadata indexes (`version_id`, `document_id`, `kind`), where they are missing. An index with another shape stops the deploy.
    - Creates a Turnstile widget for the hostname of the `custom_domain` route if there is one, otherwise for the `APP_URL` hostname. This happens only while `wrangler.jsonc` still holds a test site key. The widget secret is stored as the Worker secret `TURNSTILE_SECRET_KEY`, and the site key is written into `wrangler.jsonc`. Review that diff before you commit it.
 3. **Build.** `pnpm run build`.
-4. **Secrets check.** It lists the Worker's secret names. For each required secret that is missing (`BETTER_AUTH_SECRET`, `TURNSTILE_SECRET_KEY`) it stops and prints the exact `wrangler secret put` command. It also stops if `DOCCHAT_LOCAL_FAKES` is a Worker secret.
+4. **Secrets check.** It lists the Worker's secret names. If the list cannot be read, it stops and says to store `BETTER_AUTH_SECRET` first, which also creates the Worker. For each required secret that is missing (`BETTER_AUTH_SECRET`, `TURNSTILE_SECRET_KEY`) it stops and prints the exact `wrangler secret put` command. It also stops if `DOCCHAT_LOCAL_FAKES` is a Worker secret.
 5. **Migrate and deploy.** It applies the remote D1 migrations and runs `wrangler deploy --var APP_URL:<origin>`. The `--var` replaces the `localhost` value that `wrangler.jsonc` keeps for local development. If the `docchat` database already exists, the migrations run first. On the first run the deploy runs first, because it creates the database.
 6. **Seed.** Runs the demo seed against the deployed origin (see below).
 7. **Smoke test.** Runs the smoke test against the deployed origin (see below).
@@ -101,7 +101,7 @@ For a custom domain, the `routes` entry in `wrangler.jsonc` stays commented unti
 
 `pnpm seed:demo [--url <origin>] [--persist-to <dir>]` creates the shared demo account and loads the sample corpus in `demo/corpus`. It needs `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD`.
 
-- It writes the account into D1 directly, with Better Auth's password hash from the API package. It does not use the sign-up form, so it needs no Turnstile check.
+- It creates the account in D1 directly, with Better Auth's password hash from the API package, so it does not use the sign-up form and needs no Turnstile check. It reads the account with a plain query. The insert that holds the hash goes through a temporary file, which is removed afterwards. On a remote database, wrangler sends that file through D1's import API once, when the account is created, and warns that the database is briefly unavailable while it runs.
 - A `localhost`, `127.0.0.1` or `[::1]` URL writes to the local database under `--persist-to` (default `.wrangler/state`, the same default as `pnpm dev`). Any other URL writes to the remote database.
 - It signs in as the demo account and reads `demo/corpus/manifest.json`. A document that is not there yet is uploaded at its first version. Each later version is uploaded as a replacement, in order, and the seed waits for it to be ready. The travel policy is loaded as version 1, then version 2.
 - It is idempotent. A document that already has all its versions is left alone. A document that failed to process is reported with its error code, and the seed exits 1.

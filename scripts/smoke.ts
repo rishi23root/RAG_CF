@@ -10,6 +10,7 @@ import { newId } from "../apps/api/src/lib/ids";
 import {
   createClient,
   demoCredentials,
+  isLocalHost,
   READY_TIMEOUT_MS,
   RECEIPT_TIMEOUT_MS,
   type AppClient,
@@ -20,7 +21,6 @@ import type { Env } from "./infra/credentials";
 import { isEntryPoint } from "./infra/run";
 
 const DEFAULT_URL = "http://localhost:8787";
-const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 const SPIKE_PATHS = ["/api/spike/wf/ingest", "/spike/wf?kind=ingest"];
 
 export interface SmokeDeps {
@@ -49,7 +49,7 @@ export async function smoke(args: string[], deps: SmokeDeps): Promise<number> {
     if (url.protocol !== "http:" && url.protocol !== "https:")
       throw new Error("--url must be an http or https origin");
     const localFakes = values["local-fakes"] === true;
-    if (localFakes && !LOCAL_HOSTS.includes(url.hostname)) {
+    if (localFakes && !isLocalHost(url.hostname)) {
       throw new Error("--local-fakes is only for a local URL");
     }
     const { email, password } = demoCredentials(deps.env);
@@ -68,7 +68,7 @@ async function runSteps(
 ): Promise<number> {
   const { log } = deps;
   const client = createClient(url.origin, deps.fetch, deps.sleep);
-  const local = LOCAL_HOSTS.includes(url.hostname);
+  const local = isLocalHost(url.hostname);
   // What the cleanup after a failure must still delete. Set as soon as the server has created each thing.
   const pending: { documentId: string | null; conversationId: string | null } = {
     documentId: null,

@@ -32,6 +32,12 @@ export const READY_TIMEOUT_MS = 10 * 60 * 1000;
 /** SRS 7.6: a deletion receipt is verified within ten minutes. */
 export const RECEIPT_TIMEOUT_MS = 10 * 60 * 1000;
 const POLL_MS = 3_000;
+const LOCAL_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
+
+/** True for the hostnames `pnpm dev` serves: localhost, 127.0.0.1 and [::1] (as URL.hostname spells it). */
+export function isLocalHost(hostname: string): boolean {
+  return LOCAL_HOSTS.includes(hostname);
+}
 
 /** A failed call. `step` names the call; `code` is the API error code when the body had one, never the body. */
 export class ApiCallError extends Error {

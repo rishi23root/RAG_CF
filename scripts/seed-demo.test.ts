@@ -20,14 +20,34 @@ type State = {
   uploads: Array<{ filename: string; replaceId: string | null; bytes: string }>;
 };
 
-/** A fake of the D1 CLI: it answers the SELECT and records what it was asked to run. */
-function fakeDatabase(state: State, statements: string[], args: string[][]): Runner {
+interface DatabaseOptions {
+  /** Replies the way `wrangler d1 execute --remote --file` does: an import summary, not rows. */
+  remote?: boolean;
+  /** When set, a SELECT throws this text, as a failing wrangler call would. */
+  failSelect?: string;
+}
+
+/**
+ * A fake of the D1 CLI. A `--command` call returns rows, as wrangler does locally and remotely. A `--file` call on
+ * --remote returns the import summary, which holds no rows (wrangler 4.172.1, D1 import API).
+ */
+function fakeDatabase(
+  state: State,
+  statements: string[],
+  args: string[][],
+  options: DatabaseOptions = {},
+): Runner {
   return async (_command, commandArgs) => {
     args.push(commandArgs);
-    const file = commandArgs[commandArgs.indexOf("--file") + 1] ?? "";
-    const sql = readFileSync(file, "utf8");
+    const commandAt = commandArgs.indexOf("--command");
+    const fileAt = commandArgs.indexOf("--file");
+    const fromFile = commandAt < 0;
+    const sql = fromFile
+      ? readFileSync(commandArgs[fileAt + 1] ?? "", "utf8")
+      : (commandArgs[commandAt + 1] ?? "");
     statements.push(sql);
     if (sql.startsWith("SELECT")) {
+      if (options.failSelect !== undefined) throw new Error(options.failSelect);
       const email = /'([^']*)'/.exec(sql)?.[1];
       const rows =
         state.user && state.user.email === email
@@ -41,6 +61,23 @@ function fakeDatabase(state: State, statements: string[], args: string[][]): Run
       state.user = { id, email: EMAIL, isDemo: 1, hash };
     }
     if (sql.startsWith('UPDATE "user" SET is_demo = 1') && state.user) state.user.isDemo = 1;
+    if (fromFile && options.remote) {
+      return JSON.stringify([
+        {
+          results: [
+            {
+              "Total queries executed": 2,
+              "Rows read": 0,
+              "Rows written": 2,
+              "Database size (MB)": "0.01",
+            },
+          ],
+          success: true,
+          finalBookmark: "bookmark",
+          meta: {},
+        },
+      ]);
+    }
     return JSON.stringify([{ results: [], success: true, meta: {} }]);
   };
 }
@@ -169,10 +206,10 @@ afterEach(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-function deps(env: Record<string, string | undefined>): SeedDeps {
+function deps(env: Record<string, string | undefined>, options: DatabaseOptions = {}): SeedDeps {
   return {
     env: { DEMO_SEED_EMAIL: EMAIL, DEMO_SEED_PASSWORD: PASSWORD, ...env },
-    run: fakeDatabase(state, statements, commands),
+    run: fakeDatabase(state, statements, commands, options),
     crypto: betterAuth,
     fetch: fakeApp(state, origins),
     sleep: async () => {},
@@ -184,9 +221,9 @@ function deps(env: Record<string, string | undefined>): SeedDeps {
 
 const ARGS = ["--url", ORIGIN, "--persist-to", "/scratch/state"];
 
-/** Every secret-bearing value the run could print or pass on a command line. */
+/** Values that must never reach a command line or the log. The email may be on a command line (the lookup). */
 function secrets(): string[] {
-  return [EMAIL, PASSWORD, state.user?.hash ?? "\u0000"].filter((value) => value !== "\u0000");
+  return [PASSWORD, state.user?.hash ?? "\u0000"].filter((value) => value !== "\u0000");
 }
 
 /** Fills the account with the three corpus documents at full version. */
@@ -246,6 +283,8 @@ describe("seedDemo", () => {
     for (const secret of secrets()) {
       expect(everything).not.toContain(secret);
     }
+    // The email may be on a command line (the lookup), but never in the log.
+    expect(logs.join("\n")).not.toContain(EMAIL);
     // The statements went through a file in a folder that was removed afterwards.
     expect(readdirSync(tmpRoot)).toEqual([]);
     expect(state.uploads.map((upload) => upload.filename)).toEqual([
@@ -319,6 +358,53 @@ describe("seedDemo", () => {
 
     expect(code).toBe(1);
     expect(logs).toContain("equipment-user-manual.md: failed (error code PARSE_FAILED)");
+  });
+
+  it("seeds a remote database: the lookup reads rows with --command and the import file runs once", async () => {
+    const code = await seedDemo(
+      ["--url", "https://docchat.example.com"],
+      deps({}, { remote: true }),
+    );
+
+    expect(code).toBe(0);
+    expect(state.user?.isDemo).toBe(1);
+    const lookup = commands.find((args) => args.some((arg) => arg.startsWith("SELECT")));
+    expect(lookup ?? []).toEqual(expect.arrayContaining(["--remote", "--json", "--command"]));
+    const fileCalls = commands.filter((args) => args.includes("--file"));
+    expect(fileCalls).toHaveLength(1);
+    expect(fileCalls[0]).toContain("--remote");
+    expect(logs.at(-1)).toBe("Demo account ready with 3 documents.");
+    expect(logs.join("\n")).not.toContain(EMAIL);
+  });
+
+  it("redacts the email from a failing lookup, so the logged message has no email", async () => {
+    const failure = `Command failed (exit 1): pnpm exec wrangler d1 execute DB --remote --json --command SELECT id, is_demo FROM "user" WHERE email = '${EMAIL}';\nboom`;
+
+    const code = await seedDemo(
+      ["--url", "https://docchat.example.com"],
+      deps({}, { failSelect: failure }),
+    );
+
+    expect(code).toBe(1);
+    const printed = logs.join("\n");
+    expect(printed).not.toContain(EMAIL);
+    expect(printed).toContain("[demo email]");
+    expect(printed).toContain("boom");
+  });
+
+  it("redacts the SQL-escaped form of an email with a quote", async () => {
+    const quoted = "o'neil@example.com";
+    const failure = `Command failed: ... WHERE email = 'o''neil@example.com' ... and o'neil@example.com`;
+
+    const code = await seedDemo(
+      ["--url", "https://docchat.example.com"],
+      deps({ DEMO_SEED_EMAIL: quoted }, { failSelect: failure }),
+    );
+
+    expect(code).toBe(1);
+    const printed = logs.join("\n");
+    expect(printed).not.toContain("neil");
+    expect(printed).toContain("[demo email]");
   });
 
   it("points a non-local URL at the remote database, with no --env or --persist-to", async () => {
