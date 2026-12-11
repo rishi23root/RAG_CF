@@ -31,3 +31,19 @@ export async function recordSignInAttempt(key: string, windowMs: number): Promis
 export async function clearSignInAttempts(key: string): Promise<void> {
   await db().prepare("DELETE FROM verification WHERE identifier = ?").bind(key).run();
 }
+
+/**
+ * Deletes up to `limit` expired rows of the two helper kinds (sign-in failure counters and Turnstile passes).
+ * Other verification rows, such as Better Auth's own, are never touched. Returns how many rows went.
+ */
+export async function deleteExpiredAuthRows(nowMs: number, limit: number): Promise<number> {
+  // Prefix ranges, not LIKE: LIKE cannot use verification_identifier_idx, so every 15-minute run would scan the table.
+  // ';' is the character after ':', so [prefix:, prefix;) holds exactly the identifiers that start with the prefix and a colon.
+  const result = await db()
+    .prepare(
+      "DELETE FROM verification WHERE id IN (SELECT id FROM verification WHERE ((identifier >= 'signin-failures:' AND identifier < 'signin-failures;') OR (identifier >= 'turnstile-pass:' AND identifier < 'turnstile-pass;')) AND expiresAt < ? LIMIT ?)",
+    )
+    .bind(new Date(nowMs).toISOString(), limit)
+    .run();
+  return result.meta.changes;
+}

@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authClient } from "./auth-client";
 import { FormMessage } from "./form-message";
+import { requestIdOf } from "./request-id";
 import { Turnstile } from "./turnstile";
 import { useFormMessage } from "./use-form-message";
 
@@ -21,11 +22,11 @@ export function SignInForm({ siteKey }: { siteKey: string }) {
   const [token, setToken] = useState<string | null>(null);
   const [resetKey, setResetKey] = useState(0);
   const [pending, setPending] = useState(false);
-  const { message, setMessage, regionRef } = useFormMessage();
+  const { message, requestId, setMessage, regionRef } = useFormMessage();
 
-  function fail(text: string) {
+  function fail(text: string, id: string | null = null) {
     setMessage(null);
-    setTimeout(() => setMessage(text), 0);
+    setTimeout(() => setMessage(text, id), 0);
   }
 
   function resetWidget() {
@@ -52,22 +53,32 @@ export function SignInForm({ siteKey }: { siteKey: string }) {
         });
         resetWidget();
         if (!pass.ok) {
-          fail(pass.status === 429 ? RATE_LIMITED : "The check failed. Please try again.");
+          const body: unknown = await pass.json().catch(() => null);
+          fail(
+            pass.status === 429 ? RATE_LIMITED : "The check failed. Please try again.",
+            requestIdOf(body, pass.headers.get("x-request-id")),
+          );
           return;
         }
       }
-      const { error } = await authClient.signIn.email({ email, password });
+      const seen = { header: null as string | null };
+      const { error } = await authClient.signIn.email({ email, password }, {
+        onError(context) {
+          seen.header = context.response.headers.get("x-request-id");
+        },
+      });
       if (!error) {
         router.replace("/documents");
         return;
       }
+      const id = requestIdOf(error, seen.header);
       if (error.code === "TURNSTILE_REQUIRED") {
         setNeedsCheck(true);
-        fail("Please complete the check, then sign in again.");
+        fail("Please complete the check, then sign in again.", id);
       } else if (error.status === 429) {
-        fail(RATE_LIMITED);
+        fail(RATE_LIMITED, id);
       } else {
-        fail("Email or password is incorrect.");
+        fail("Email or password is incorrect.", id);
       }
     } catch {
       fail("Something went wrong. Please try again.");
@@ -103,7 +114,7 @@ export function SignInForm({ siteKey }: { siteKey: string }) {
         />
       </div>
       {needsCheck ? <Turnstile siteKey={siteKey} onToken={setToken} resetKey={resetKey} /> : null}
-      <FormMessage message={message} regionRef={regionRef} />
+      <FormMessage message={message} requestId={requestId} regionRef={regionRef} />
       <Button type="submit" disabled={pending}>
         {pending ? "Signing in..." : "Sign in"}
       </Button>

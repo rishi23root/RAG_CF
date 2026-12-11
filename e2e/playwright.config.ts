@@ -12,6 +12,8 @@ const authSecret = randomBytes(32).toString("hex");
 
 export default defineConfig({
   testDir: ".",
+  // The remote variant is hand-run against a deployed URL (e2e/remote.config.ts), never by this config.
+  testIgnore: ["local-flow.spec.ts", "remote/**"],
   workers: 1,
   retries: 0,
   use: { baseURL: BASE_URL },
@@ -23,7 +25,7 @@ export default defineConfig({
       `pnpm exec wrangler d1 migrations apply DB --local --persist-to ${STATE} -c wrangler.jsonc`,
       `pnpm exec wrangler dev --local -c wrangler.jsonc --port ${PORT} --persist-to ${STATE}` +
         ` --var APP_URL:${BASE_URL} --var BETTER_AUTH_SECRET:${authSecret}` +
-        ` --var TURNSTILE_SECRET_KEY:${TURNSTILE_TEST_SECRET}`,
+        ` --var TURNSTILE_SECRET_KEY:${TURNSTILE_TEST_SECRET} --var DOCCHAT_LOCAL_FAKES:1`,
     ].join(" && "),
     url: `${BASE_URL}/sign-in`,
     timeout: 600_000,

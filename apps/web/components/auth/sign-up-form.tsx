@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authClient } from "./auth-client";
 import { FormMessage } from "./form-message";
+import { requestIdOf } from "./request-id";
 import { Turnstile } from "./turnstile";
 import { useFormMessage } from "./use-form-message";
 
@@ -18,12 +19,12 @@ export function SignUpForm({ siteKey }: { siteKey: string }) {
   const [token, setToken] = useState<string | null>(null);
   const [resetKey, setResetKey] = useState(0);
   const [pending, setPending] = useState(false);
-  const { message, setMessage, regionRef } = useFormMessage();
+  const { message, requestId, setMessage, regionRef } = useFormMessage();
 
-  function fail(text: string) {
+  function fail(text: string, id: string | null = null) {
     setMessage(null);
     // Re-set on the next tick so focus moves even when the same message repeats.
-    setTimeout(() => setMessage(text), 0);
+    setTimeout(() => setMessage(text, id), 0);
     setToken(null);
     setResetKey((k) => k + 1);
   }
@@ -41,16 +42,26 @@ export function SignUpForm({ siteKey }: { siteKey: string }) {
         body: JSON.stringify({ token }),
       });
       if (!pass.ok) {
-        fail(pass.status === 429 ? "Too many attempts. Wait a minute and try again." : "The check failed. Please try again.");
+        const body: unknown = await pass.json().catch(() => null);
+        fail(
+          pass.status === 429 ? "Too many attempts. Wait a minute and try again." : "The check failed. Please try again.",
+          requestIdOf(body, pass.headers.get("x-request-id")),
+        );
         return;
       }
       const name = email.split("@")[0] || email;
-      const { error } = await authClient.signUp.email({ email, password, name });
+      const seen = { header: null as string | null };
+      const { error } = await authClient.signUp.email({ email, password, name }, {
+        onError(context) {
+          seen.header = context.response.headers.get("x-request-id");
+        },
+      });
       if (error) {
         fail(
           error.status === 429
             ? "Too many attempts. Wait a minute and try again."
             : (error.message ?? "Could not create the account."),
+          requestIdOf(error, seen.header),
         );
         return;
       }
@@ -94,7 +105,7 @@ export function SignUpForm({ siteKey }: { siteKey: string }) {
         </p>
       </div>
       <Turnstile siteKey={siteKey} onToken={setToken} resetKey={resetKey} />
-      <FormMessage message={message} regionRef={regionRef} />
+      <FormMessage message={message} requestId={requestId} regionRef={regionRef} />
       <Button type="submit" disabled={!token || pending}>
         {pending ? "Creating account..." : "Create account"}
       </Button>

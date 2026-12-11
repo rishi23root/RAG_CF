@@ -12,6 +12,19 @@ export const LIMITS = {
   maxCrawlDepth: 2,
 } as const;
 
+/** Ingestion step sizes (SRS 5.3, 5.6, NFR-35, FR-24). Change here only. */
+export const INGEST_LIMITS = {
+  pagesPerStep: 25,
+  embedBatch: 32,
+  upsertBatch: 500,
+  insertBatch: 100,
+  visibilityMaxMs: 10 * 60 * 1000,
+  visibilityFirstDelayMs: 5_000,
+  visibilityMaxDelayMs: 120_000,
+  visibilitySample: 20,
+  maxStepResultBytes: 1024 * 1024,
+} as const;
+
 /** File extensions the upload accepts (SRS FR-11). */
 export const ACCEPTED_EXTENSIONS = [
   "pdf",

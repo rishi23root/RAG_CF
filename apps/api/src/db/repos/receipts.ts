@@ -1,5 +1,5 @@
 import { newId } from "../../lib/ids";
-import { getScoped, insertScoped, updateScoped } from "../scoped";
+import { getScoped, insertScoped, listScoped, updateScoped } from "../scoped";
 import type { Ctx, ReceiptRow } from "../types";
 
 // Receipts are never deleted: they record that a deletion happened.
@@ -34,4 +34,19 @@ export function updateReceipt(
   patch: Partial<Pick<ReceiptRow, (typeof RECEIPT_PATCH)[number]>>,
 ): Promise<boolean> {
   return updateScoped(ctx, "deletion_receipts", id, patch, RECEIPT_PATCH);
+}
+
+/** The newest receipt for one target in this workspace, or null. */
+export async function findReceiptForTarget(
+  ctx: Ctx,
+  targetType: ReceiptRow["target_type"],
+  targetId: string,
+): Promise<ReceiptRow | null> {
+  const rows = await listScoped<ReceiptRow>(
+    ctx,
+    "deletion_receipts",
+    { target_type: targetType, target_id: targetId },
+    "started_at DESC, id DESC",
+  );
+  return rows[0] ?? null;
 }

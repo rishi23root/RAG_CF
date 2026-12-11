@@ -26,7 +26,7 @@ export function CitationChip({ citation }: { citation: Citation }) {
     >
       <button
         type="button"
-        aria-label={`Source ${citation.n}: ${citation.title}`}
+        aria-label={`Source ${citation.n}: ${citation.title}, version ${citation.versionNo}`}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         className="mx-0.5 rounded border bg-secondary px-1 text-xs font-medium focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -36,6 +36,9 @@ export function CitationChip({ citation }: { citation: Citation }) {
         }}
       >
         [{citation.n}]
+        <span className="ml-1 text-[0.7rem] font-normal text-muted-foreground">
+          v{citation.versionNo}
+        </span>
       </button>
       {open && (
         // Spans only: the chip sits inside paragraphs and table cells.
@@ -47,6 +50,20 @@ export function CitationChip({ citation }: { citation: Citation }) {
         >
           <span className="flex flex-col gap-1 rounded-md border bg-popover p-3 text-left text-xs font-normal text-popover-foreground shadow-md">
             <span className="font-semibold break-words">{citation.title}</span>
+            {citation.headingPath && (
+              <span className="text-muted-foreground break-words">{citation.headingPath}</span>
+            )}
+            {citation.url && (
+              // The schema allows only http and https here.
+              <a
+                href={citation.url}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="break-all underline"
+              >
+                {citation.url}
+              </a>
+            )}
             <span className="text-muted-foreground">
               v{citation.versionNo}
               {pages && ` · ${pages}`}

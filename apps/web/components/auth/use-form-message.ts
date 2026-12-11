@@ -2,14 +2,23 @@
 
 import { useEffect, useRef, useState } from "react";
 
-/** Error message state plus a ref for the live region, which receives focus when a message appears. */
+interface FormError {
+  message: string;
+  requestId: string | null;
+}
+
+/** Error message and request id, plus a ref for the live region, which receives focus when a message appears. */
 export function useFormMessage() {
-  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<FormError | null>(null);
   const regionRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (message) regionRef.current?.focus();
-  }, [message]);
+    if (error) regionRef.current?.focus();
+  }, [error]);
 
-  return { message, setMessage, regionRef };
+  function setMessage(message: string | null, requestId: string | null = null) {
+    setError(message === null ? null : { message, requestId });
+  }
+
+  return { message: error?.message ?? null, requestId: error?.requestId ?? null, setMessage, regionRef };
 }

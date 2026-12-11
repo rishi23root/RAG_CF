@@ -162,7 +162,8 @@ async function answerWith(page: Page, cite: object) {
     verdict({ status: "answered" }),
     done(),
   );
-  return page.getByRole("button", { name: "Source 1: " + (cite as { title: string }).title });
+  const built = citation(1, cite);
+  return page.getByRole("button", { name: `Source 1: ${built.title}, version ${built.versionNo}` });
 }
 
 test("a table citation opens the cited PDF page with the row highlighted", async ({ page }) => {
