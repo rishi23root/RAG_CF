@@ -80,16 +80,11 @@ async function firstDelta(iterator: AsyncIterator<string>, ms: number): Promise<
   return withTimeout(Promise.resolve(iterator.next()), ms);
 }
 
-/**
- * The first SNIPPET_CHARS UTF-16 units of the collapsed text: CitationSchema counts units, not code points.
- * The cut may split a surrogate pair, so a trailing lone high surrogate is dropped.
- */
+/** At most SNIPPET_CHARS code points, which is how the schema counts (zod 4), so a surrogate pair is never split. */
 function snippetOf(text: string): string {
-  return text
-    .replace(/\s+/g, " ")
-    .trim()
+  return Array.from(text.replace(/\s+/g, " ").trim())
     .slice(0, SNIPPET_CHARS)
-    .replace(/[\uD800-\uDBFF]$/, "");
+    .join("");
 }
 
 /**

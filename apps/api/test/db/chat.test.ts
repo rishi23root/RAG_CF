@@ -383,13 +383,13 @@ describe("POST /api/chat/:id/messages, answered", () => {
 });
 
 describe("POST /api/chat/:id/messages, long snippets", () => {
-  it("cuts a snippet with emoji by the schema's length, so the citations event still parses", async () => {
+  it("a snippet full of emoji stays within the schema's own count, and the answer goes through", async () => {
     const acc = await account();
     useScene(acc);
     const active = await env.DB.prepare("SELECT active_version_id AS versionId FROM documents WHERE id = ?")
       .bind(acc.documentId)
       .first<{ versionId: string }>();
-    // The odd leading character makes a 300-code-point cut split a surrogate pair.
+    // 401 code points, 801 UTF-16 units. The snippet keeps the first 300 code points: the leading character and 299 emoji.
     const chunkId = newId();
     await chunks.insertChunks(acc.ctx, must(active, "active version").versionId, [
       {
@@ -412,7 +412,8 @@ describe("POST /api/chat/:id/messages, long snippets", () => {
     if (!citationEvent || citationEvent.event !== "citations") throw new Error("no citations");
     const [citation] = citationEvent.data.citations;
     expect(citation?.chunkId).toBe(chunkId);
-    expect(citation?.snippet.length).toBeLessThanOrEqual(300);
+    expect(lastVerdict(stream.events)).toEqual({ status: "answered" });
+    expect(Array.from(citation?.snippet ?? "")).toHaveLength(300);
     expect(citation?.snippet).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
     expect(citation?.snippet.startsWith("x😀")).toBe(true);
   });
