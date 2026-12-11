@@ -25,6 +25,8 @@
     "test": "vitest run && vitest run -c apps/api/test/db/vitest.config.ts",
     "test:e2e": "playwright test -c e2e/playwright.config.ts",
     "test:e2e:local": "playwright test -c e2e/local.config.ts",
+    "test:remote": "playwright test -c e2e/remote.config.ts",
+    "hooks:install": "git config core.hooksPath .githooks",
     "eval": "tsx eval/run.ts"
   },
   "dependencies": {

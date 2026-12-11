@@ -31,5 +31,7 @@ export default defineConfig(async () => ({
     root: here,
     include: ["*.test.ts"],
     setupFiles: [path.join(here, "apply-migrations.ts")],
+    // The PDF tests (parse a 40-page fixture, run the workflow steps) take over 5 s on a loaded machine.
+    testTimeout: 30_000,
   },
 }));
