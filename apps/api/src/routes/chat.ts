@@ -1,6 +1,6 @@
 // POST /api/chat/:conversationId/messages. Errors before the stream opens are normal JSON errors;
 // after that, the answer streams as Server-Sent Events (ADR-013).
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import express, { Router, type Request, type RequestHandler, type Response } from "express";
 import { z } from "zod";
 import type { Ctx } from "../db/types";
@@ -10,7 +10,7 @@ import { newId } from "../lib/ids";
 import { getConversation } from "../db/repos/conversations";
 import { AppError } from "../middleware/error";
 import { requireCtx, requireSession } from "../middleware/session";
-import { answerQuestion, type AnswerDeps, ANSWER_TIMING } from "../services/answer";
+import { answerQuestion, type AnswerDeps, type AnswerInput, ANSWER_TIMING } from "../services/answer";
 import { isScopeAvailable } from "./conversations";
 import type { AppDeps } from "../lib/deps";
 
@@ -101,6 +101,33 @@ async function prepare(req: Request, getDeps: (env: CloudflareEnv) => ChatDeps):
   return { ctx, conversationId, question, documentIds, deps: getDeps(env) };
 }
 
+/**
+ * Runs the answer and writes its events. It never rejects: an unexpected failure becomes an error event.
+ * The answer is saved by the service whether or not the client is still reading.
+ */
+async function streamAnswer(
+  res: Response,
+  ctx: Ctx,
+  answerDeps: AnswerDeps,
+  input: AnswerInput,
+  requestId: string,
+): Promise<void> {
+  try {
+    await answerQuestion(ctx, answerDeps, input, (event) => writeEvent(res, event));
+  } catch (err) {
+    // Only an unexpected failure gets here; the expected LLM failure is an error event inside the service.
+    const code = err instanceof AppError ? err.code : "INTERNAL";
+    const message = err instanceof AppError ? err.userMessage : "Something went wrong.";
+    if (!res.writableEnded && !res.destroyed) {
+      try {
+        res.write(`event: error\ndata: ${JSON.stringify({ error: { code, message, requestId } })}\n\n`);
+      } catch {
+        // The client has gone.
+      }
+    }
+  }
+}
+
 export function createChatRouter(getDeps: (env: CloudflareEnv) => ChatDeps): Router {
   const router = Router();
 
@@ -127,25 +154,11 @@ export function createChatRouter(getDeps: (env: CloudflareEnv) => ChatDeps): Rou
       thresholds: parseGateThresholds(env),
       timing: deps.timing,
     };
-    try {
-      await answerQuestion(
-        ctx,
-        answerDeps,
-        { conversationId, question, documentIds, requestId },
-        (event) => writeEvent(res, event),
-      );
-    } catch (err) {
-      // Only an unexpected failure gets here; the expected LLM failure is an error event inside the service.
-      const code = err instanceof AppError ? err.code : "INTERNAL";
-      const message = err instanceof AppError ? err.userMessage : "Something went wrong.";
-      if (!res.writableEnded && !res.destroyed) {
-        try {
-          res.write(`event: error\ndata: ${JSON.stringify({ error: { code, message, requestId } })}\n\n`);
-        } catch {
-          // The client has gone.
-        }
-      }
-    }
+    // The node:http bridge returns the Response once headers flush. Without waitUntil the runtime may cancel the
+    // rest of the answer when the client goes away, so the work is handed to waitUntil and never rejects.
+    const work = streamAnswer(res, ctx, answerDeps, { conversationId, question, documentIds, requestId }, requestId);
+    waitUntil(work.catch(() => undefined));
+    await work;
     res.end();
   });
 
