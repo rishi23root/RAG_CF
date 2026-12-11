@@ -1,19 +1,12 @@
-import { createExecutionContext, env } from "cloudflare:test";
 import { exports } from "cloudflare:workers";
-import { httpServerHandler } from "cloudflare:node";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createSseParser, type ChatEvent } from "@docchat/shared";
 import { parseGateThresholds } from "@docchat/rag";
-import { FakeChatModel, FakeMarkdownConverter, FakeOcrProvider, FakeReranker } from "@docchat/providers/fakes";
-import { createApp } from "../../src/app";
-import type { ChatDeps } from "../../src/routes/chat";
+import { FakeChatModel, FakeReranker } from "@docchat/providers/fakes";
 import { newId } from "../../src/lib/ids";
 import { setIngestDepsForTests } from "../../src/lib/ingest-deps";
-import { LocalSourceChatModel } from "../../src/lib/local-fakes";
 import { setInsightModelsForTests } from "../../src/services/insights";
 import {
   FakeVectorStore,
-  TestEmbedder,
   activeVersionOf,
   closeAll,
   fakeDeps,
@@ -28,6 +21,7 @@ import {
   waitUntil,
   type User,
 } from "./ingest-helpers";
+import { GatedEmbedder } from "./suite-helpers";
 
 const BASE = "http://localhost:8787";
 const PAGES = ["Harbor lanterns guard the northern quay.", "Second page describes lighthouses along the coast."];
@@ -38,46 +32,11 @@ const MINIMAL_INSIGHTS = JSON.stringify({
   questions: [],
 });
 
-/** Candidate generator for the fake index: every vector of the asked versions is a candidate, the D1 gate decides. */
-class CandidateVectors extends FakeVectorStore {
-  override async query(namespace: string, _vector: number[], opts: { topK: number; versionIds?: string[] }) {
-    const wanted = new Set(opts.versionIds ?? []);
-    return [...this.vectors.entries()]
-      .filter(([, v]) => v.namespace === namespace && wanted.has(v.metadata.version_id))
-      .map(([id]) => ({ id, score: 0.9 }));
-  }
-}
-
-/** An embedder the test can hold: each call counts as `waiting` until the gate is released. */
-class GatedEmbedder extends TestEmbedder {
-  waiting = 0;
-  private gate: Promise<void> | null = null;
-  private open: (() => void) | null = null;
-
-  hold(): void {
-    this.gate = new Promise<void>((resolve) => {
-      this.open = resolve;
-    });
-  }
-
-  release(): void {
-    this.open?.();
-    this.gate = null;
-    this.open = null;
-  }
-
-  override async embed(texts: string[]): Promise<number[][]> {
-    this.waiting += 1;
-    if (this.gate) await this.gate;
-    return super.embed(texts);
-  }
-}
-
-let vectors: CandidateVectors;
+let vectors: FakeVectorStore;
 let embedder: GatedEmbedder;
 
 beforeEach(() => {
-  vectors = new CandidateVectors();
+  vectors = new FakeVectorStore();
   embedder = new GatedEmbedder();
   setIngestDepsForTests(fakeDeps(embedder, vectors));
   setInsightModelsForTests(() => ({
@@ -118,57 +77,6 @@ async function downloadBytes(user: User, documentId: string): Promise<Uint8Array
 async function documentMime(documentId: string): Promise<string | undefined> {
   const [row] = await rows<{ mime: string }>("SELECT mime FROM documents WHERE id = ?", documentId);
   return row?.mime;
-}
-
-// ---- Chat, through an app whose providers are fakes ----------------------------------
-
-// The Worker's own app reads Workers AI, which tests do not have. This app shares the database, the
-// vector fake and the query embedder with the workflow, and answers from source [1] with LocalSourceChatModel.
-// The query embedder is not held: only the workflow's embedder is.
-const CHAT_PORT = 8092;
-const chatEmbedder = new TestEmbedder();
-createApp({
-  appDeps: (): ChatDeps => ({
-    providers: {
-      embedder: chatEmbedder,
-      reranker: new FakeReranker(),
-      chat: new LocalSourceChatModel(),
-      fallbackChat: new LocalSourceChatModel(),
-      ocr: new FakeOcrProvider(""),
-      converter: new FakeMarkdownConverter(""),
-    },
-    vectors,
-    local: false,
-  }),
-}).listen(CHAT_PORT);
-const chatHandler = httpServerHandler({ port: CHAT_PORT });
-
-async function chatCall(user: User, method: string, path: string, body?: unknown): Promise<Response> {
-  const text = body === undefined ? undefined : JSON.stringify(body);
-  const headers: Record<string, string> = { Origin: BASE, "CF-Connecting-IP": user.ip, Cookie: user.cookie };
-  if (text !== undefined) {
-    headers["Content-Type"] = "application/json";
-    headers["Content-Length"] = String(new TextEncoder().encode(text).byteLength);
-  }
-  if (!chatHandler.fetch) throw new Error("node:http bridge has no fetch handler");
-  return chatHandler.fetch(new Request(BASE + path, { method, headers, body: text }), env, createExecutionContext());
-}
-
-async function newConversation(user: User): Promise<string> {
-  const res = await chatCall(user, "POST", "/api/conversations", {});
-  expect(res.status).toBe(201);
-  return ((await res.json()) as { id: string }).id;
-}
-
-/** Asks one question and returns the streamed text and the version numbers its citations point at. */
-async function ask(user: User, conversationId: string, question: string) {
-  const res = await chatCall(user, "POST", `/api/chat/${conversationId}/messages`, { question });
-  expect(res.status).toBe(200);
-  const events: ChatEvent[] = [];
-  createSseParser((event) => events.push(event))(await res.text());
-  const text = events.map((e) => (e.event === "token" ? e.data.text : "")).join("");
-  const citations = events.flatMap((e) => (e.event === "citations" ? e.data.citations : []));
-  return { text, versionsCited: [...new Set(citations.map((c) => c.versionNo))] };
 }
 
 // ---- Re-index -----------------------------------------------------------------------
@@ -264,44 +172,10 @@ describe("POST /api/documents/:id/reindex", { timeout: 60_000 }, () => {
   });
 });
 
-// ---- Replacement and the chat answer ------------------------------------------------
+// ---- Replacement ----------------------------------------------------------------------
+// The answer-side swap (old version until the new one is active) is in suite-version-swap.test.ts.
 
 describe("replacing a document", { timeout: 60_000 }, () => {
-  it("answers from the old version until the new one is active, then only from the new one", async () => {
-    const user = await newUser();
-    const conversationId = await newConversation(user);
-    const v1 = await uploadTracked(user, new TextEncoder().encode("Notice period: 30 days."), "policy.txt");
-    await v1.instance.waitForStatus("complete");
-
-    const first = await ask(user, conversationId, "How long is the notice period?");
-    expect(first.text).toContain("30 days");
-    expect(first.versionsCited).toEqual([1]);
-
-    embedder.hold();
-    const v2 = await uploadTracked(user, new TextEncoder().encode("Notice period: 60 days."), "policy.txt", {
-      replaceId: v1.documentId,
-    });
-    await waitUntil(async () => embedder.waiting > 0, "v2 to reach the embed step");
-
-    const during = await ask(user, conversationId, "How long is the notice period?");
-    expect(during.text).toContain("30 days");
-    expect(during.versionsCited).toEqual([1]);
-
-    embedder.release();
-    await v2.instance.waitForStatus("complete");
-    expect(await activeVersionOf(v1.documentId)).toBe(v2.versionId);
-
-    // The old version's vectors and chunk rows are gone once the new one is active.
-    expect(vectors.idsOf(v1.versionId)).toEqual([]);
-    expect(await rows("SELECT id FROM chunks WHERE version_id = ?", v1.versionId)).toEqual([]);
-
-    for (let i = 0; i < 5; i += 1) {
-      const after = await ask(user, conversationId, "How long is the notice period?");
-      expect(after.text).toContain("60 days");
-      expect(after.versionsCited).toEqual([2]);
-    }
-  });
-
   it("parses a replacement PDF by its own type: it becomes ready and the document's mime follows", async () => {
     const user = await newUser();
     const v1 = await uploadTracked(user, new TextEncoder().encode("Plain notes about the harbor."), "notes.txt");
