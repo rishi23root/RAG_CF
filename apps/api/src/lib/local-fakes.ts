@@ -308,8 +308,9 @@ const LIST_PREFIX = "- ";
 const HEADING = /^h([1-6])$/;
 const VOID_TAGS = new Set(["br", "hr"]);
 // Text inside these is not content. Pass 1 of the HTML conversion removes them before any text is read.
-const DROPPED_TAGS = ["script", "style", "noscript", "template", "title", "svg"];
-// Block boundaries keep text apart. `head` is not here: its text is all dropped above.
+// iframe, noembed and noframes hold raw text: a script inside them is text, so they are dropped whole.
+const DROPPED_TAGS = ["script", "style", "noscript", "template", "title", "svg", "iframe", "noembed", "noframes"];
+// Block boundaries keep text apart. `head` is not listed: it holds no block content to separate.
 const BLOCK_TAGS = new Set([
   "p", "div", "section", "article", "main", "header", "footer", "nav", "aside", "h1", "h2", "h3", "h4", "h5", "h6",
   "ul", "ol", "li", "dl", "dt", "dd", "blockquote", "pre", "figure", "figcaption", "form", "hr", "br", "table",
@@ -388,7 +389,9 @@ function decodeEntities(text: string): string {
   return text.replace(ENTITY, (whole: string, decimal?: string, hex?: string, name?: string) => {
     if (name !== undefined) return NAMED_ENTITIES.get(name) ?? whole;
     const code = decimal !== undefined ? Number(decimal) : Number.parseInt(hex ?? "", 16);
-    return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+    // Zero and surrogates are not characters a string can carry as UTF-8; they stay as written.
+    const isChar = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+    return isChar ? String.fromCodePoint(code) : whole;
   });
 }
 
@@ -423,7 +426,8 @@ async function htmlToMarkdown(html: string): Promise<string> {
   const closeRow = (): void => {
     closeCell();
     if (!table?.row) return;
-    if (table.row.length > 0) table.rows.push(table.row);
+    // A row of empty cells is layout, such as a wrapper cell around a nested table: it is not a row of the table.
+    if (table.row.some((cell) => cell !== "")) table.rows.push(table.row);
     table.row = null;
   };
   const emitTable = (): void => {

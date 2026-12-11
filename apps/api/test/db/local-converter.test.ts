@@ -53,6 +53,31 @@ describe("local HTML conversion", () => {
   });
 });
 
+describe("local HTML raw-text and entity edges", () => {
+  it.each([
+    ["iframe", "<iframe><script>IFRAMESCRIPT()</script><style>IFRAMESTYLE{}</style></iframe>"],
+    ["noembed", "<noembed><script>NOEMBEDSCRIPT()</script><style>NOEMBEDSTYLE{}</style></noembed>"],
+    ["noframes", "<noframes><script>NOFRAMESSCRIPT()</script><style>NOFRAMESSTYLE{}</style></noframes>"],
+  ])("drops script and style text inside %s", async (_tag, raw) => {
+    const markdown = await converter().toMarkdown(encode(`<p>Before</p>${raw}`), "text/html");
+    expect(markdown).toBe("Before");
+    expect(markdown).not.toMatch(/SCRIPT|STYLE|<|>/);
+  });
+
+  it("keeps a code point that is zero, a surrogate or out of range exactly as written", async () => {
+    const text = "&#0; &#xD800; &#xDFFF; &#55296; &#x110000;";
+    const markdown = await converter().toMarkdown(encode(`<p>${text}</p>`), "text/html");
+    expect(markdown).toBe(text);
+  });
+
+  it("does not emit a row whose cells are all empty", async () => {
+    const html =
+      "<table><tr><td><table><tr><td>in</td></tr></table></td><td>out</td></tr></table>";
+    const markdown = await converter().toMarkdown(encode(html), "text/html");
+    expect(markdown).toBe("| in | out |\n| --- | --- |");
+  });
+});
+
 describe("local CSV conversion", () => {
   it("reads quoted cells, escapes, line breaks, pipes, CRLF, a BOM and ragged rows", async () => {
     const csv =
