@@ -37,7 +37,11 @@ export async function provision(deps: Deps): Promise<number> {
   let code = 0;
   try {
     rows.push(...(await provisionVectorize(deps)));
-    const turnstile = await provisionTurnstile({ ...deps, configText: deps.readConfig() });
+    const turnstile = await provisionTurnstile({
+      ...deps,
+      configText: deps.readConfig(),
+      appUrl: env.APP_URL,
+    });
     if (turnstile) rows.push(turnstile);
   } catch (error) {
     log(error instanceof Error ? error.message : String(error));
