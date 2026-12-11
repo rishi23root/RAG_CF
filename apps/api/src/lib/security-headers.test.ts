@@ -25,7 +25,7 @@ describe("withSecurityHeaders", () => {
     expect(out.headers.get("X-Frame-Options")).toBe("DENY");
     expect(out.headers.get("Permissions-Policy")).toBe("camera=(), microphone=(), geolocation=(), payment=()");
     expect(out.headers.get("Cross-Origin-Opener-Policy")).toBe("same-origin");
-    expect(out.headers.get("Strict-Transport-Security")).toBe("max-age=31536000; includeSubDomains");
+    expect(out.headers.get("Strict-Transport-Security")).toBe("max-age=86400");
   });
 
   it("builds a CSP that frames nothing and loads only self and the Turnstile host", () => {
@@ -52,6 +52,16 @@ describe("withSecurityHeaders", () => {
   it("overwrites a security header that is already present", () => {
     const out = withSecurityHeaders(new Response("ok", { headers: { "X-Frame-Options": "SAMEORIGIN" } }));
     expect(out.headers.get("X-Frame-Options")).toBe("DENY");
+  });
+
+  it("keeps a response's own CSP (the user-file sandbox) and still sets the other headers", () => {
+    const own = "default-src 'none'; sandbox";
+    const out = withSecurityHeaders(new Response("file", { headers: { "Content-Security-Policy": own } }));
+    expect(out.headers.get("Content-Security-Policy")).toBe(own);
+    expect(out.headers.get("X-Frame-Options")).toBe("DENY");
+    expect(out.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(out.headers.get("Strict-Transport-Security")).toBe("max-age=86400");
+    expect(out.headers.get("Referrer-Policy")).toBe("same-origin");
   });
 
   it("passes a streamed body through without reading it", async () => {

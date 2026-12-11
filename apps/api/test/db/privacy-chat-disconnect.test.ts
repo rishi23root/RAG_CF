@@ -13,8 +13,10 @@ import * as documents from "../../src/db/repos/documents";
 import * as chunks from "../../src/db/repos/chunks";
 import { activateVersion } from "../../src/db/repos/versions";
 
-// The client goes away mid-answer. The answer must still finish and be saved (CLAUDE.md, chat answers survive a
-// disconnect; the answer work is handed to waitUntil in routes/chat.ts).
+// Proves: an answer is saved and complete after the client cancels its read mid-stream.
+// Does NOT prove waitUntil is needed: local workerd keeps the request's work running after a disconnect, so this
+// passes with or without waitUntil in routes/chat.ts. waitUntil is kept because the Workers runtime does not
+// promise that work continues after the client disconnects.
 
 const BASE = "http://localhost:8787";
 const MODEL = "test-embed";
