@@ -12,7 +12,8 @@ const authSecret = randomBytes(32).toString("hex");
 
 export default defineConfig({
   testDir: ".",
-  testIgnore: "local-flow.spec.ts",
+  // The remote variant is hand-run against a deployed URL (e2e/remote.config.ts), never by this config.
+  testIgnore: ["local-flow.spec.ts", "remote/**"],
   workers: 1,
   retries: 0,
   use: { baseURL: BASE_URL },
