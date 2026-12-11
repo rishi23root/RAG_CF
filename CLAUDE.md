@@ -2,7 +2,7 @@
 
 DocChat is a "chat with your documents" web app: users sign up, add documents (upload or URL import), and ask questions answered only from their own documents, with verifiable citations. Built from scratch with RAG. TypeScript everywhere.
 
-Specs: `SRS.md` (requirements and design, Sections 1 to 14) and `TASKS.md` (ordered tasks with acceptance criteria). Work one task at a time; do not implement beyond the task you were given.
+Specs: `docs/SRS.md` (requirements and design, Sections 1 to 14) and `docs/TASKS.md` (ordered tasks with acceptance criteria). Work one task at a time; do not implement beyond the task you were given.
 
 ## Stack
 - **One Cloudflare Worker, `docchat`**, defined by the **single root `wrangler.jsonc`**.
@@ -13,7 +13,7 @@ Specs: `SRS.md` (requirements and design, Sections 1 to 14) and `TASKS.md` (orde
 - `packages/shared` (zod schemas, types, limits), `packages/rag` (parse, chunk, retrieve, gate, verify, prompts; pure TS), `packages/providers` (model interfaces + Workers AI impls), `packages/connectors` (connector interface, upload, url).
 
 ## Commands
-- `pnpm i` · `pnpm dev` (provision → local D1 migrations → OpenNext build → `wrangler dev --env dev`) · `pnpm deploy` (preflight → provision → build → remote migrations → secrets check → `wrangler deploy` → smoke) · `pnpm seed:demo`
+- `pnpm i` · `pnpm dev` (creates `.dev.vars` if missing; runs `pnpm run provision` only when `CLOUDFLARE_API_TOKEN` is set; applies local D1 migrations; builds; runs `wrangler dev --env dev`) · `pnpm run deploy` (bare deploy is a pnpm built-in, so the script needs `run`; it checks the credentials, that `APP_URL` is a public https URL, and that `DOCCHAT_LOCAL_FAKES` is not in `wrangler.jsonc`; then builds; then, if the D1 database exists, applies remote migrations before `wrangler deploy`, and otherwise deploys first so the database is provisioned, then migrates. Run `pnpm run provision` first)
 - `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm test:e2e` · `pnpm eval`
 - DB: `pnpm db:migrate:local` / `pnpm db:migrate:remote` (`wrangler d1 migrations apply DB --local/--remote -c wrangler.jsonc`). New migration files only; never edit an applied migration.
 
@@ -22,7 +22,7 @@ Specs: `SRS.md` (requirements and design, Sections 1 to 14) and `TASKS.md` (orde
 2. **One wrangler config only:** the root `wrangler.jsonc`. Do not add `apps/*/wrangler.*`. The CI check `scripts/check-single-config.ts` enforces this.
 3. **One Worker only.** Do not introduce a second Worker or a service binding between app parts. If something seems to need it, stop and report.
    - **ADR-009 (10 Dec 2026):** one Worker hosts Next.js (OpenNext custom entry), Express at `/api/*`, the three Workflow classes and the cron handler. The `workflows` entries in the root `wrangler.jsonc` have no `script_name`. Start Workflows from Next.js route handlers via `(await getCloudflareContext({ async: true })).env.<BINDING>.create()` and from Express via `env.<BINDING>.create()`.
-   - **Fallback (companion Worker `docchat-workflows` with only the Workflow classes, bound via `script_name`, dev with `wrangler dev -c wrangler.jsonc -c workflows/wrangler.jsonc`) REQUIRES Rishi's explicit approval before implementation.** If the T-02A spike fails, stop, record the evidence in `docs/decisions/ADR-009-single-worker-workflows.md` and ask Rishi. Never create the companion Worker or a second config file on your own.
+   - **Fallback (companion Worker `docchat-workflows` with only the Workflow classes, bound via `script_name`, dev with `wrangler dev -c wrangler.jsonc -c workflows/wrangler.jsonc`) REQUIRES the owner's explicit approval before implementation.** The T-02A spike passed its local checks (ADR-009 criteria 1, 3, 4 and 5; the two deployed checks are still pending), so the fallback is not in use. If a later problem seems to need it, stop, record the evidence in `docs/decisions/ADR-009-single-worker-workflows.md` and ask the owner. Never create the companion Worker or a second config file on your own.
    - `next dev` does not run Workflows. Test the full pipeline on the built Worker: `opennextjs-cloudflare build && wrangler dev` (or `opennextjs-cloudflare preview`).
 4. D1 and R2 are auto-provisioned by wrangler from the config on deploy. The **Vectorize index and its metadata indexes are not**: `scripts/provision.ts` creates them (metadata indexes before any vector insert). D1 schema changes are migration files applied with `wrangler d1 migrations apply`.
 5. The custom domain (hostname TBD) is attached only via the `routes` entry with `custom_domain: true` in `wrangler.jsonc`.
@@ -33,11 +33,11 @@ Specs: `SRS.md` (requirements and design, Sections 1 to 14) and `TASKS.md` (orde
 1. **Workspace scoping.** Every query on user data is scoped by `workspace_id` taken from the session (`req.ctx`), never from the request. SQL lives only in `apps/api/src/db/` repositories whose first argument is `ctx`. Return 404 (not 403) for other workspaces' ids.
 2. **Vectorize is a candidate generator, D1 is the authority.** Always query with `namespace: ctx.workspaceId`, then re-check every candidate in D1 against `documents.active_version_id`, `state = 'active'` and `workspace_id`. Never send a chunk to the LLM that did not pass this gate.
 3. **Vectorize writes are asynchronous.** Never assume an upsert or delete is immediately visible; ingestion waits for visibility before activation, deletion verifies before writing a receipt. Metadata indexes must exist before inserting vectors.
-4. **No content in logs.** Use `log()` from `src/lib/log.ts` (allow-listed fields: ids, counts, durations, status, model). Never log document text, chunks, prompts, questions, answers, filenames or imported URLs. No `console.log` of request bodies.
+4. **No content in logs.** Use `log()` from `apps/api/src/lib/log.ts` (allow-listed fields: ids, counts, durations, status, model). Never log document text, chunks, prompts, questions, answers, filenames or imported URLs. No `console.log` of request bodies.
 5. **No chunk text in Vectorize metadata.** Metadata = `version_id, document_id, kind, page_start` only. Text lives in D1.
-6. **Answers must be grounded.** Every factual sentence cites sources [n]; numbers and quotes must appear in the cited chunk; weak evidence → refusal without calling the LLM. Do not loosen thresholds or the verifier to make a test pass; report it instead.
+6. **Answers must be grounded.** Every factual sentence cites sources [n]; numbers and quotes must appear in the cited chunk; weak evidence → refusal without calling the answer model (a follow-up question rewrite may call a model before the gate; see `docs/decisions/ADR-020-answer-stream-and-verifier.md`). Do not loosen thresholds or the verifier to make a test pass; report it instead.
 7. **Delete means gone.** Deleting a document removes R2 objects, vectors, chunks/FTS, insights and versions, and redacts chat answers that cited it. No caches of derived content anywhere.
-8. **Validation:** zod for every body/query/header; magic-byte file type checks; sanitise FTS queries; SSRF-safe fetch for URL imports (`src/lib/ssrf.ts`).
+8. **Validation:** zod for every body/query/header; magic-byte file type checks; sanitise FTS queries; SSRF-safe fetch for URL imports (`apps/api/src/lib/ssrf.ts`).
 9. **Cloudflare runtime:** no Node-only native modules in Workers (no canvas, no sharp, no fs). Keep per-step work small (≤ 25 PDF pages per Workflow step, step results < 1 MiB; put large intermediates in R2 under the version's `tmp/` prefix).
 
 ## Conventions

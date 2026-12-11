@@ -1,0 +1,43 @@
+---
+description: DocChat project rules: stack, layout, commands, infrastructure rules, conventions. CLAUDE.md is the source.
+globs:
+alwaysApply: true
+---
+
+# DocChat: project rules
+
+`CLAUDE.md` at the repository root is the source for this file. If this file and `CLAUDE.md` differ, `CLAUDE.md` wins.
+
+DocChat lets users chat with their own documents. Every answer cites its sources.
+
+## Stack and layout
+- One Cloudflare Worker, `docchat`, defined by the root `wrangler.jsonc`.
+- `apps/web`: Next.js 16 (App Router), Tailwind CSS v4, shadcn/ui, built with `@opennextjs/cloudflare`.
+- `apps/web/worker.ts`: the Worker entry. `/api` goes to Express 5. Everything else goes to Next.js.
+- `apps/api`: the Express 5 app, imported by the Worker. D1 migrations live in `apps/api/migrations`.
+- `packages/shared`, `packages/rag`, `packages/providers`, `packages/connectors`.
+- Data: D1 (tables and FTS5), R2 (private files), Vectorize, Workers AI.
+
+## Commands
+- `pnpm i`, `pnpm dev`, `pnpm run deploy`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`, `pnpm eval`.
+- Database: `pnpm db:migrate:local` and `pnpm db:migrate:remote`. Add new migration files only. Never edit an applied migration.
+
+## Infrastructure rules
+1. Never create, change or delete Cloudflare resources in the dashboard. Use `wrangler.jsonc` or the committed scripts in `scripts/`.
+2. One wrangler config only: the root `wrangler.jsonc`. Do not add `apps/*/wrangler.*`.
+3. One Worker only. No second Worker and no service binding between app parts. A companion Worker needs the owner's explicit approval first (ADR-009). Stop and report if a problem seems to need one.
+4. `scripts/provision.ts` creates the Vectorize index and its metadata indexes. Create metadata indexes before any vector insert.
+5. Attach the custom domain only through the `routes` entry with `custom_domain: true`.
+6. Secrets live in Worker secrets and in `.dev.vars`, both git-ignored. Only secret names appear in the repository. Never hardcode, print or commit a value.
+7. If wrangler writes generated ids into `wrangler.jsonc`, review the diff before you commit it.
+
+## Conventions
+- TypeScript strict, ESM, no `any`. Use `unknown` with zod.
+- ULIDs for ids. Timestamps in unix ms.
+- Errors: throw `AppError(code, httpStatus, userMessage)`. The error middleware returns `{ error: { code, message, requestId } }`.
+- Model ids and thresholds come from env vars (`LLM_MODEL`, `EMBED_MODEL`, `RERANK_MODEL`, `T_REFUSE`, `T_ANSWER`, `RERANK_MIN`). Never hardcode them.
+- Each change adds or updates tests for its acceptance criteria. Isolation, version-swap and delete suites must stay green.
+- Commits: conventional commits, small and buildable. No force-push to main.
+
+## When unsure
+Check the SRS section the task names (`docs/SRS.md`). If the SRS is silent, or a Cloudflare API behaves differently, stop. Write the question and your proposed choice. Add an ADR under `docs/decisions/` for a design choice. Record AI mistakes in `docs/ai-mistakes.md`.
