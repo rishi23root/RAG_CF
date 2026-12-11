@@ -37,7 +37,7 @@ pnpm i && pnpm dev
 
 The app is at `http://localhost:8787` (use your `--port` value if you changed it). The first run creates `.dev.vars` (git-ignored) with a generated `BETTER_AUTH_SECRET`, applies the local database migrations and builds.
 
-- **Without `CLOUDFLARE_API_TOKEN`** no Cloudflare account is needed. Data stays under `.wrangler/state`. Workers AI and Vectorize are replaced by local stand-ins. Text, Markdown and PDFs with a text layer work. Word, spreadsheet, CSV, HTML and scanned pages need Workers AI, so they fail locally.
+- **Without `CLOUDFLARE_API_TOKEN`** no Cloudflare account is needed. Data stays under `.wrangler/state`. Workers AI and Vectorize are replaced by local stand-ins. Text, Markdown, CSV, HTML and PDFs with a text layer work; CSV and HTML go through a simple local converter. Word, Excel and OpenDocument files, and scanned pages, need Workers AI, so they fail locally.
 - **With `CLOUDFLARE_API_TOKEN`** (and `CLOUDFLARE_ACCOUNT_ID`) it first runs `pnpm provision`, then uses real Workers AI and the `docchat-chunks-dev` index (`env.dev` in `wrangler.jsonc`). `wrangler login` alone does not select this mode.
 - `pnpm dev --port <port> --persist-to <folder>` changes the port and where local data is kept.
 - To stop the local app, press Ctrl+C in the terminal that runs `pnpm dev`. Killing only the `pnpm` process can leave the `workerd` process running, which keeps the port in use.

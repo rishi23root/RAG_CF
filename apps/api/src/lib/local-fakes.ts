@@ -3,7 +3,7 @@
 // Keys hold ids and numbers only: no chunk text is stored here (CLAUDE.md, rule 5).
 
 import { z } from "zod";
-import type { ChatModel, ChatRequest, EmbeddingProvider } from "@docchat/providers";
+import type { ChatModel, ChatRequest, EmbeddingProvider, MarkdownConverter } from "@docchat/providers";
 import { INSIGHT_SYSTEM_PROMPT, REWRITE_PROMPT } from "@docchat/rag";
 import { splitSentences } from "@docchat/shared";
 import type { ChunkVector, ChunkVectorMetadata, VectorStore } from "./vectors";
@@ -298,5 +298,207 @@ export class LocalSourceChatModel implements ChatModel {
     const body = firstSourceBody(user);
     const sentence = body === null ? null : firstProseSentence(body);
     return sentence === null ? "NOT_FOUND" : `${sentence} [1]`;
+  }
+}
+
+// ---- local converter: HTML and CSV only. Workers AI does PDF and office files; locally they stay unavailable. ----
+
+const LOCAL_CONVERTER_UNAVAILABLE = "converter unavailable in local mode";
+const LIST_PREFIX = "- ";
+const HEADING = /^h([1-6])$/;
+const VOID_TAGS = new Set(["br", "hr"]);
+// Text inside these is not content. Pass 1 of the HTML conversion removes them before any text is read.
+// iframe, noembed and noframes hold raw text: a script inside them is text, so they are dropped whole.
+const DROPPED_TAGS = ["script", "style", "noscript", "template", "title", "svg", "iframe", "noembed", "noframes"];
+// Block boundaries keep text apart. `head` is not listed: it holds no block content to separate.
+const BLOCK_TAGS = new Set([
+  "p", "div", "section", "article", "main", "header", "footer", "nav", "aside", "h1", "h2", "h3", "h4", "h5", "h6",
+  "ul", "ol", "li", "dl", "dt", "dd", "blockquote", "pre", "figure", "figcaption", "form", "hr", "br", "table",
+  "caption", "tr", "td", "th", "body",
+]);
+const NAMED_ENTITIES = new Map([
+  ["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", '"'], ["apos", "'"], ["nbsp", " "], ["ndash", "–"],
+  ["mdash", "—"], ["hellip", "…"], ["lsquo", "‘"], ["rsquo", "’"], ["ldquo", "“"], ["rdquo", "”"],
+]);
+const ENTITY = /&(?:#(\d+)|#x([\da-fA-F]+)|([A-Za-z]+));/g;
+const removeElement = {
+  element(el: Element): void {
+    el.remove();
+  },
+};
+
+interface OutBlock {
+  text: string;
+  list: boolean;
+}
+
+interface Table {
+  rows: string[][];
+  row: string[] | null;
+  cell: string[] | null;
+  depth: number;
+}
+
+/** Pipe-table Markdown. The first row is the header; rows are padded to the widest; a `|` in a cell is escaped. */
+export function tableMarkdown(rows: string[][]): string {
+  const width = rows.reduce((widest, row) => Math.max(widest, row.length), 0);
+  if (rows.length === 0 || width === 0) return "";
+  const line = (cells: string[]): string =>
+    `| ${Array.from({ length: width }, (_, i) => (cells[i] ?? "").replace(/\|/g, "\\|")).join(" | ")} |`;
+  const separator = `| ${Array.from({ length: width }, () => "---").join(" | ")} |`;
+  return [line(rows[0] ?? []), separator, ...rows.slice(1).map(line)].join("\n");
+}
+
+/** RFC 4180 rows: quoted cells with `""` escapes, commas and line breaks inside quotes, CRLF, CR or LF between rows. */
+function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text.charAt(i);
+    if (quoted) {
+      if (ch !== '"') cell += ch;
+      else if (text.charAt(i + 1) === '"') {
+        cell += '"';
+        i += 1;
+      } else quoted = false;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") {
+      row.push(cell);
+      cell = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text.charAt(i + 1) === "\n") i += 1;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = "";
+    } else cell += ch;
+  }
+  if (cell !== "" || row.length > 0) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows;
+}
+
+const collapse = (text: string): string => text.replace(/\s+/g, " ").trim();
+
+/** One pass, so `&amp;lt;` becomes `&lt;`. Unknown names and out-of-range code points stay as written. */
+function decodeEntities(text: string): string {
+  return text.replace(ENTITY, (whole: string, decimal?: string, hex?: string, name?: string) => {
+    if (name !== undefined) return NAMED_ENTITIES.get(name) ?? whole;
+    const code = decimal !== undefined ? Number(decimal) : Number.parseInt(hex ?? "", 16);
+    // Zero and surrogates are not characters a string can carry as UTF-8; they stay as written.
+    const isChar = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+    return isChar ? String.fromCodePoint(code) : whole;
+  });
+}
+
+/**
+ * HTML to Markdown with HTMLRewriter. Text is collected as raw chunks and cut at block boundaries, so an entity
+ * split across chunks is decoded whole. End tags are used when present; anything still open at the end is flushed.
+ */
+async function htmlToMarkdown(html: string): Promise<string> {
+  let drop = new HTMLRewriter();
+  for (const tag of DROPPED_TAGS) drop = drop.on(tag, removeElement);
+  const kept = await drop.transform(new Response(html)).text();
+
+  const blocks: OutBlock[] = [];
+  let text = "";
+  let prefix = "";
+  let table: Table | null = null;
+
+  // Text since the last boundary: into the open table cell, else a block of its own.
+  const flush = (): void => {
+    const piece = collapse(decodeEntities(text));
+    text = "";
+    if (piece === "") return;
+    if (table?.cell) table.cell.push(piece);
+    else blocks.push({ text: prefix + piece, list: prefix === LIST_PREFIX });
+  };
+  const closeCell = (): void => {
+    if (!table?.cell) return;
+    table.row ??= [];
+    table.row.push(table.cell.join(" "));
+    table.cell = null;
+  };
+  const closeRow = (): void => {
+    closeCell();
+    if (!table?.row) return;
+    // A row of empty cells is layout, such as a wrapper cell around a nested table: it is not a row of the table.
+    if (table.row.some((cell) => cell !== "")) table.rows.push(table.row);
+    table.row = null;
+  };
+  const emitTable = (): void => {
+    closeRow();
+    const markdown = tableMarkdown(table?.rows ?? []);
+    table = null;
+    if (markdown !== "") blocks.push({ text: markdown, list: false });
+  };
+
+  const openBlock = (tag: string): void => {
+    flush();
+    const heading = HEADING.exec(tag);
+    if (tag === "table") {
+      // A nested table adds its rows and cells to the outer table: only the depth changes.
+      if (table) table.depth += 1;
+      else table = { rows: [], row: null, cell: null, depth: 1 };
+    } else if (tag === "tr" && table) {
+      closeRow();
+      table.row = [];
+    } else if ((tag === "td" || tag === "th") && table) {
+      closeCell();
+      table.row ??= [];
+      table.cell = [];
+    } else if (heading) prefix = "#".repeat(Number(heading[1])) + " ";
+    else if (tag === "li") prefix = LIST_PREFIX;
+  };
+  const closeBlock = (tag: string): void => {
+    flush();
+    if (tag === "table" && table) {
+      table.depth -= 1;
+      if (table.depth === 0) emitTable();
+    } else if (HEADING.test(tag) || tag === "li") prefix = "";
+  };
+
+  const rewriter = new HTMLRewriter()
+    .on("*", {
+      element(el) {
+        const tag = el.tagName.toLowerCase();
+        if (!BLOCK_TAGS.has(tag)) return;
+        openBlock(tag);
+        if (!VOID_TAGS.has(tag)) el.onEndTag(() => closeBlock(tag));
+      },
+    })
+    .onDocument({
+      text(chunk) {
+        text += chunk.text;
+      },
+    });
+  await rewriter.transform(new Response(kept)).text();
+  flush();
+  if (table) emitTable();
+
+  // Consecutive list items join with one newline; every other block is separated by a blank line.
+  let markdown = "";
+  blocks.forEach((block, i) => {
+    if (i > 0) markdown += blocks[i - 1]?.list && block.list ? "\n" : "\n\n";
+    markdown += block.text;
+  });
+  return markdown;
+}
+
+/** Converts HTML and CSV to Markdown in local mode. Every other type fails, as the Workers AI converter does for unknown types. */
+export class LocalMarkdownConverter implements MarkdownConverter {
+  async toMarkdown(bytes: Uint8Array, mimeType: string): Promise<string> {
+    if (mimeType === "text/html") return htmlToMarkdown(new TextDecoder().decode(bytes));
+    if (mimeType === "text/csv") {
+      const rows = parseCsv(new TextDecoder().decode(bytes))
+        .map((row) => row.map(collapse))
+        .filter((row) => row.some((cell) => cell !== ""));
+      return tableMarkdown(rows);
+    }
+    throw new Error(LOCAL_CONVERTER_UNAVAILABLE);
   }
 }
