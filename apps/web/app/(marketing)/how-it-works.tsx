@@ -9,7 +9,7 @@ const steps = [
   },
   {
     title: "Check the source",
-    body: "Open a citation to read the passage the answer came from, highlighted in its document.",
+    body: "Open a citation to read the passage the answer came from, with the cited text highlighted.",
   },
 ];
 
