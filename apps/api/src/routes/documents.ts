@@ -31,7 +31,7 @@ import {
   getDocument,
   listDocuments,
   listVersions,
-  updateDocument,
+  raiseLatestVersion,
   updateVersion,
 } from "../db/repos/documents";
 import { getChunk, getInsight } from "../db/repos/chunks";
@@ -215,7 +215,7 @@ async function writeVersion(ctx: Ctx, write: VersionWrite): Promise<number> {
     await assertWithinQuota(ctx, write.quota, true);
     await startIngest({ workspaceId: ctx.workspaceId, documentId: write.documentId, versionId: write.versionId });
     await updateVersion(ctx, write.versionId, { workflow_instance_id: write.versionId });
-    await updateDocument(ctx, write.documentId, { latest_version_no: versionNo });
+    await raiseLatestVersion(ctx, write.documentId, versionNo);
     return versionNo;
   } catch (err) {
     // Best effort: the original error is the one to report.

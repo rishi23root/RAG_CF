@@ -225,6 +225,34 @@ describe("activateVersion", () => {
     expect((await documents.getVersion(ctx, v1.id))?.status).toBe("ready");
     expect((await documents.getVersion(ctx, v2.id))?.status).toBe("indexing");
   });
+
+  it("activates a version whose number is not recorded yet, and records its number", async () => {
+    // The v2 Workflow can finish before the route records latest_version_no = 2.
+    const ctx = await seedCtx();
+    const { doc } = await seedDocument(ctx);
+    const v1 = must(await documents.createVersion(ctx, versionInput(doc.id, 1, "ready")), "v1");
+    expect(await documents.updateDocument(ctx, doc.id, { latest_version_no: 1 })).toBe(true);
+    expect(await activateVersion(ctx, doc.id, v1.id, 1000)).toBe(true);
+    const v2 = must(await documents.createVersion(ctx, versionInput(doc.id, 2, "indexing")), "v2");
+
+    expect(await activateVersion(ctx, doc.id, v2.id, 2000)).toBe(true);
+    const after = must(await documents.getDocument(ctx, doc.id), "doc");
+    expect(after.active_version_id).toBe(v2.id);
+    expect(after.latest_version_no).toBe(2);
+    expect((await documents.getVersion(ctx, v2.id))?.status).toBe("ready");
+    expect((await documents.getVersion(ctx, v1.id))?.status).toBe("superseded");
+  });
+
+  it("keeps the highest recorded number, so an older version cannot activate after a newer one", async () => {
+    const { ctx, docId, v2 } = await activeWithV2();
+    const v3 = must(await documents.createVersion(ctx, versionInput(docId, 3, "queued")), "v3");
+    await documents.raiseLatestVersion(ctx, docId, 3);
+    await documents.raiseLatestVersion(ctx, docId, 2);
+
+    expect((await documents.getDocument(ctx, docId))?.latest_version_no).toBe(3);
+    expect(await activateVersion(ctx, docId, v2.id, 2000)).toBe(false);
+    expect(await activateVersion(ctx, docId, v3.id, 3000)).toBe(true);
+  });
 });
 
 describe("createVectorizeStore", () => {

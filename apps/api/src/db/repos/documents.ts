@@ -76,6 +76,19 @@ export function updateDocument(
   ]);
 }
 
+/**
+ * Records a version number as the document's latest. The column never goes down: a higher number already
+ * recorded stays. Used by every writer, so the order of two writers does not matter.
+ */
+export async function raiseLatestVersion(ctx: Ctx, documentId: string, versionNo: number): Promise<void> {
+  await db()
+    .prepare(
+      "UPDATE documents SET latest_version_no = MAX(latest_version_no, ?1), updated_at = ?2 WHERE id = ?3 AND workspace_id = ?4",
+    )
+    .bind(versionNo, Date.now(), documentId, ctx.workspaceId)
+    .run();
+}
+
 export function deleteDocument(ctx: Ctx, id: string): Promise<boolean> {
   return deleteScoped(ctx, "documents", { id });
 }

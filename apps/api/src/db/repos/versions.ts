@@ -3,7 +3,9 @@ import type { Ctx, VersionRow } from "../types";
 import { getDocument, listVersions } from "./documents";
 
 /**
- * FR-22: one D1 batch. Activates only while the document is 'active' and this version is its latest.
+ * FR-22: one D1 batch. Activates only while the document is 'active' and no newer version's number is recorded.
+ * The version's own number is recorded as the latest, so a version whose Workflow started before the route
+ * recorded its number is not discarded. A version whose Workflow never started never raises the number.
  * `mime`, when given, becomes the document's type with the active pointer (the version's own type).
  * Returns true when, after the batch, the document's active version is this one.
  */
@@ -15,10 +17,10 @@ export async function activateVersion(
   mime?: string,
 ): Promise<boolean> {
   const statements = [
-    // a) point the document at this version, only if it is active and this version is the latest
+    // a) point the document at this version and record its number, only if it is active and no newer number is recorded
     db()
       .prepare(
-        "UPDATE documents SET active_version_id = ?1, updated_at = ?2, mime = COALESCE(?5, mime) WHERE id = ?3 AND workspace_id = ?4 AND state = 'active' AND latest_version_no = (SELECT version_no FROM document_versions WHERE id = ?1 AND workspace_id = ?4 AND document_id = ?3)",
+        "UPDATE documents SET active_version_id = ?1, updated_at = ?2, mime = COALESCE(?5, mime), latest_version_no = (SELECT version_no FROM document_versions WHERE id = ?1 AND workspace_id = ?4 AND document_id = ?3) WHERE id = ?3 AND workspace_id = ?4 AND state = 'active' AND latest_version_no <= (SELECT version_no FROM document_versions WHERE id = ?1 AND workspace_id = ?4 AND document_id = ?3)",
       )
       .bind(versionId, now, documentId, ctx.workspaceId, mime ?? null),
     // b) supersede the other ready versions, only once the document points at this version

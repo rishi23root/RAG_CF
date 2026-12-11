@@ -1,6 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIMITS, UploadResponseSchema } from "@docchat/shared";
+import { activateVersion } from "../../src/db/repos/versions";
 
 const BASE = "http://localhost:8787";
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -449,6 +450,26 @@ describe("POST /api/documents", () => {
     const replace = { "X-Replace-Document-Id": first.documentId };
     await errorOf(await post(user, uniquePdf(), "a.pdf", replace), 503, "INGEST_UNAVAILABLE");
     expect(await totals(user)).toEqual(before);
+  });
+
+  it("a replacement whose Workflow cannot start leaves the recorded number at 1, and version 1 still activates", async () => {
+    const user = await newUser();
+    const first = await uploaded(await post(user, PDF));
+    createWorkflow.mockRejectedValueOnce(new Error("down"));
+    const replace = { "X-Replace-Document-Id": first.documentId };
+    await errorOf(await post(user, uniquePdf(), "a.pdf", replace), 503, "INGEST_UNAVAILABLE");
+
+    const [doc] = await rows<{ latest_version_no: number }>(
+      "SELECT latest_version_no FROM documents WHERE id = ?",
+      first.documentId,
+    );
+    expect(doc?.latest_version_no).toBe(1);
+    const [owner] = await rows<{ owner_user_id: string }>(
+      "SELECT owner_user_id FROM workspaces WHERE id = ?",
+      user.workspaceId,
+    );
+    const ctx = { userId: owner!.owner_user_id, workspaceId: user.workspaceId };
+    expect(await activateVersion(ctx, first.documentId, first.versionId)).toBe(true);
   });
 });
 
