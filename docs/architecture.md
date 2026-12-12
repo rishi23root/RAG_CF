@@ -1,4 +1,4 @@
-# DocChat architecture
+# RAG Chat architecture
 
 This page describes the code as of 11 Dec 2026. The plan is in `docs/SRS.md`. Where the plan describes something the code does not do, this page says "not built". The short version is in the README.
 

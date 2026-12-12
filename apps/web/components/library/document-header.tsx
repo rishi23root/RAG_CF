@@ -166,7 +166,9 @@ export function DocumentHeader({ documentId }: { documentId: string }) {
   if (missing) {
     return (
       <Alert variant="destructive">
-        <AlertDescription>This document is not available.</AlertDescription>
+        <AlertDescription>
+          This document is not available. Return to All documents.
+        </AlertDescription>
       </Alert>
     );
   }

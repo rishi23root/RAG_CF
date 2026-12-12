@@ -1,6 +1,6 @@
 import { defineConfig } from "@playwright/test";
 
-// Hand-run only: the remote variant of the integration suites against a deployed DocChat (ADR-028). It is API
+// Hand-run only: the remote variant of the integration suites against a deployed RAG Chat (ADR-028). It is API
 // only (no browser), has no webServer, and is never part of CI. The two accounts are made by hand beforehand,
 // because sign-up needs a real Turnstile challenge.
 const REQUIRED = [

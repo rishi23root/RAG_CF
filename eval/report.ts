@@ -268,7 +268,7 @@ function notRunSection(data: ReportData): string[] {
 
 function header(data: ReportData): string[] {
   return [
-    "# DocChat golden eval report",
+    "# RAG Chat golden eval report",
     "",
     `- Date: ${data.date}`,
     `- Target: ${data.target}`,

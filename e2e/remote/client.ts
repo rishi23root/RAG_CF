@@ -1,4 +1,4 @@
-// Hand-run client for the remote suites (ADR-028). It calls a deployed DocChat over its public API with Playwright's
+// Hand-run client for the remote suites (ADR-028). It calls a deployed RAG Chat over its public API with Playwright's
 // request context, and checks every response against the shared zod schemas. It never prints an email, a password,
 // a cookie or document text: a failure names the step, the HTTP status and, when there is one, the error code.
 import { request, type APIRequestContext, type APIResponse } from "@playwright/test";

@@ -1,6 +1,6 @@
-# CLAUDE.md: DocChat
+# CLAUDE.md: RAG Chat
 
-DocChat is a "chat with your documents" web app: users sign up, add documents (upload or URL import), and ask questions answered only from their own documents, with verifiable citations. Built from scratch with RAG. TypeScript everywhere.
+RAG Chat is a "chat with your documents" web app: users sign up, add documents (upload or URL import), and ask questions answered only from their own documents, with verifiable citations. Built from scratch with RAG. TypeScript everywhere.
 
 Specs: `docs/SRS.md` (requirements and design, Sections 1 to 14) and `docs/TASKS.md` (ordered tasks with acceptance criteria). Work one task at a time; do not implement beyond the task you were given.
 

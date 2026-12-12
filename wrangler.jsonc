@@ -1,5 +1,5 @@
 {
-  // THE single infrastructure + deploy config for DocChat (docs/SRS.md 5.9). Do not add another wrangler config.
+  // THE single infrastructure + deploy config for RAG Chat (docs/SRS.md 5.9). Do not add another wrangler config.
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "docchat",
   "main": "./apps/web/worker.ts", // OpenNext custom worker: /api/* -> Express, else Next.js

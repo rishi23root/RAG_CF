@@ -1,6 +1,6 @@
-# DocChat
+# RAG Chat
 
-DocChat is a "chat with your documents" app that runs on one Cloudflare Worker. You sign up, add your own documents (upload a file, or import a URL), and ask questions in plain language. Answers come only from your documents, each one cites the passage it came from, and the app refuses when the documents do not support an answer. Retrieval, the evidence gate, the citation check, versioning and verified deletion are written here from primitives (Workers AI, Vectorize, D1, R2), not from a ready-made product.
+RAG Chat is a "chat with your documents" app that runs on one Cloudflare Worker. You sign up, add your own documents (upload a file, or import a URL), and ask questions in plain language. Answers come only from your documents, each one cites the passage it came from, and the app refuses when the documents do not support an answer. Retrieval, the evidence gate, the citation check, versioning and verified deletion are written here from primitives (Workers AI, Vectorize, D1, R2), not from a ready-made product.
 
 Live URL: Not deployed yet. `https://<public-url>`
 <!-- LIVE_URL: put the public https URL here after the first deploy -->

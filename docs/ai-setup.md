@@ -1,6 +1,6 @@
 # AI setup
 
-This file records how DocChat was built with AI tools, which prompts matter, and where the AI got it wrong. Commit counts are as of `843eb93`. The other evidence is on GitHub: PR comments and reviews, PR bodies and issues.
+This file records how RAG Chat was built with AI tools, which prompts matter, and where the AI got it wrong. Commit counts are as of `843eb93`. The other evidence is on GitHub: PR comments and reviews, PR bodies and issues.
 
 ## A. Tools and who did what
 

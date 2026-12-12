@@ -4,7 +4,7 @@ import { SignUpForm } from "@/components/auth/sign-up-form";
 import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/card";
 
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Sign up | DocChat" };
+export const metadata: Metadata = { title: "Sign up | RAG Chat" };
 
 export default async function Page() {
   const { env } = await getCloudflareContext({ async: true });

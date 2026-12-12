@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { headers } from "next/headers";
 import type { ReactNode } from "react";
@@ -13,7 +14,12 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-dvh">
       <header className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-3">
-        <span className="text-lg font-semibold tracking-tight">DocChat</span>
+        <Link
+          href="/documents"
+          className="rounded-sm text-lg font-semibold tracking-tight outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          RAG Chat
+        </Link>
         <AppNav />
         <SignOutButton />
       </header>

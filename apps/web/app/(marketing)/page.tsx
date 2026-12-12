@@ -9,14 +9,14 @@ export default function LandingPage() {
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-col gap-16 px-4 py-10 sm:px-6 md:py-16">
       <div className="flex flex-col gap-6">
-        <p className="text-sm font-semibold tracking-tight">DocChat</p>
+        <p className="text-sm font-semibold tracking-tight">RAG Chat</p>
         <h1 className="max-w-3xl text-3xl font-semibold tracking-tight text-balance md:text-5xl">
           Ask your documents, and see where each answer came from
         </h1>
         <p className="max-w-2xl text-lg text-muted-foreground">
-          Upload your own files or import a web page, then ask questions in plain words. Answers come only from your
-          documents and cite the passage they came from. When your documents do not support an answer, DocChat says so
-          instead of guessing.
+          Upload your own files or import a web page, then ask questions in plain words. Answers
+          come only from your documents and cite the passage they came from. When your documents do
+          not support an answer, RAG Chat says so instead of guessing.
         </p>
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap gap-3">

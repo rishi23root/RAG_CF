@@ -11,7 +11,7 @@ The project requirements forbid a ready-made "chat with your documents" product.
 
 ## Decision
 
-Build the retrieval pipeline from primitives: Workers AI for embeddings, reranking and generation; Vectorize for candidate vectors; D1 with FTS5 for keyword search and the authority on ownership and versions. Parsing, chunking, the evidence gate and the citation verifier are DocChat code (`packages/rag`).
+Build the retrieval pipeline from primitives: Workers AI for embeddings, reranking and generation; Vectorize for candidate vectors; D1 with FTS5 for keyword search and the authority on ownership and versions. Parsing, chunking, the evidence gate and the citation verifier are RAG Chat code (`packages/rag`).
 
 ## Options turned down
 

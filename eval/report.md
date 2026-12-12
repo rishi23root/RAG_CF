@@ -1,4 +1,4 @@
-# DocChat golden eval report
+# RAG Chat golden eval report
 
 - Date: 2026-12-11
 - Target: local Worker
@@ -139,7 +139,7 @@ The four local suites (`apps/api/test/db/suite-*.test.ts`) run in CI on every pu
 all of them and the `isolation` job runs the isolation suite on its own. They use fake models and a fake vector
 store, so they prove the gates, not answer quality.
 
-The remote variant runs the same four suites against a deployed DocChat with real models. It has **not been run**,
+The remote variant runs the same four suites against a deployed RAG Chat with real models. It has **not been run**,
 because there is no deployment yet. To run it, make two accounts by hand in the browser, then:
 
 ```sh
