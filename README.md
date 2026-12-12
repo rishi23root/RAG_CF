@@ -8,7 +8,7 @@ Live URL: Not deployed yet. `https://<public-url>`
 Demo video (90 seconds): not made yet.
 <!-- GIF_VIDEO: put the 90-second demo GIF or video link here when it is made -->
 
-> **Status: not deployed.** Everything in this repository has run only on a local Worker, with fake models: hashed-word embeddings, a position-based reranker, a first-sentence answerer and a local vector store. No real answer quality, latency or cost has been measured. The remote isolation run (`pnpm test:remote`) has not been run. The demo seed (`pnpm seed:demo`) and the sample corpus in `demo/corpus` exist. They have run only against the local Worker. Read `eval/report.md` before drawing any conclusion about quality.
+> **Status: not deployed.** Everything in this repository has run only on a local Worker, with fake models: hashed-word embeddings, a word-overlap reranker, a first-sentence answerer and a local vector store. No real answer quality, latency or cost has been measured. The remote isolation run (`pnpm test:remote`) has not been run. The demo seed (`pnpm seed:demo`) and the sample corpus in `demo/corpus` exist. They have run only against the local Worker. Read `eval/report.md` before drawing any conclusion about quality.
 
 ## 2. Try it
 
@@ -108,7 +108,7 @@ For a custom domain, the `routes` entry in `wrangler.jsonc` stays commented unti
 - If the demo account already exists, its password is kept. `DEMO_SEED_PASSWORD` must then be that password, or the sign-in step fails.
 - It prints no email, password, hash, cookie or document text.
 
-`pnpm smoke --url <origin> [--local-fakes]` checks a running app end to end. It needs `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD`, and the demo account must already exist (run `pnpm seed:demo` first). It prints `ok` or `FAIL` for each step:
+`pnpm smoke --url <origin>` checks a running app end to end. It needs `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD`, and the demo account must already exist (run `pnpm seed:demo` first). It prints `ok` or `FAIL` for each step:
 
 1. `GET /api/health` returns 200.
 2. The spike paths `/api/spike/wf/ingest` and `/spike/wf?kind=ingest` return 404.
@@ -123,13 +123,13 @@ For a custom domain, the `routes` entry in `wrangler.jsonc` stays commented unti
 
 The first failed step stops the run with exit code 1. The upload and the conversation are deleted if they still exist. A passing run exits 0.
 
-`--local-fakes` is accepted only for a local URL. It skips step 8, because the local fake reranker gives every question's top candidate a score of 1.0, so nothing is refused locally (issue #98). Without the flag, step 8 always runs.
+Step 8 also runs against a local Worker with fake models: the fake reranker scores passages by the words they share with the question, so an unrelated question is refused.
 
 To try both on your machine, start `pnpm dev` in one terminal. In another, run:
 
 ```sh
 DEMO_SEED_EMAIL=<demo email> DEMO_SEED_PASSWORD=<demo password> pnpm seed:demo --url http://localhost:8787
-DEMO_SEED_EMAIL=<demo email> DEMO_SEED_PASSWORD=<demo password> pnpm smoke --url http://localhost:8787 --local-fakes
+DEMO_SEED_EMAIL=<demo email> DEMO_SEED_PASSWORD=<demo password> pnpm smoke --url http://localhost:8787
 ```
 
 Neither command has been run against Cloudflare.
@@ -372,7 +372,7 @@ Commands (from `package.json`):
 | `pnpm eval` | Runs the golden set over HTTP and writes a report. Flags (from `eval/run.ts`): `--url <origin>` is the running app to test (default `http://localhost:8787`); `--fakes` labels the report as fake-model and, with `--sweep`, starts local Workers with fakes; `--sweep` measures each threshold setting on its own local Worker (`--port` default 8807, `--persist-to` default `.wrangler/state-27`) and needs `pnpm build` first; `--out <file>` sets the report path (default `eval/report.md`). Without `--out` it overwrites the committed `eval/report.md`; pass `--out` to keep it |
 | `pnpm run deploy` | A Cloudflare login (`wrangler login`, or `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`), `APP_URL`, `DEMO_SEED_EMAIL`, `DEMO_SEED_PASSWORD`, Node 22 or newer, and gitleaks 8.30.1 on PATH. Deploys to Cloudflare; not run against Cloudflare yet (section 3) |
 | `pnpm seed:demo` | `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD`. A local URL needs `pnpm dev` running on that port; any other URL needs the deployed app and a Cloudflare login (section 3) |
-| `pnpm smoke` | `--url <origin>`, `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD`, and the demo account already seeded. `--local-fakes` only for a local URL (section 3) |
+| `pnpm smoke` | `--url <origin>`, `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD`, and the demo account already seeded (section 3) |
 | `pnpm hooks:install` | Sets the git hooks path. The pre-commit hook needs gitleaks 8.30.1 on PATH |
 
 CI (`.github/workflows/ci.yml`) runs three jobs on every pull request and on pushes to `main`:

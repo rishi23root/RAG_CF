@@ -234,6 +234,15 @@ const cases: IsolationCase[] = [
     run: (ctx, a) => documents.updateDocument(ctx, a.documentId, { title: "Renamed" }),
   },
   {
+    // raiseLatestVersion returns nothing, so the case reports the document after the raise.
+    name: "raiseLatestVersion",
+    kind: "update",
+    run: async (ctx, a) => {
+      await documents.raiseLatestVersion(ctx, a.documentId, 7);
+      return documents.getDocument(ctx, a.documentId);
+    },
+  },
+  {
     name: "deleteDocument",
     kind: "delete",
     run: (ctx, a) => documents.deleteDocument(ctx, a.documentId),

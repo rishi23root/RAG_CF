@@ -15,7 +15,10 @@ export interface UrlConnectorDeps {
   maxRedirects?: number;
 }
 
-const configSchema = z.object({ url: z.string().trim().min(1).max(2048) });
+/** The longest address in characters, counted after normalisation: encoding can make a typed address longer. */
+const MAX_URL_CHARS = 2048;
+
+const configSchema = z.object({ url: z.string().trim().min(1).max(MAX_URL_CHARS) });
 
 const PDF_MIME = "application/pdf";
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -103,7 +106,14 @@ export function urlConnector(deps: UrlConnectorDeps): Connector<UrlConfig> {
     validateConfig(cfg: unknown): UrlConfig {
       const parsed = configSchema.safeParse(cfg);
       if (!parsed.success) throw new SourceError("URL_INVALID", "This is not a valid web address.");
-      return { url: checkUrl(parsed.data.url).toString() };
+      const normalized = checkUrl(parsed.data.url).toString();
+      if (normalized.length > MAX_URL_CHARS) {
+        throw new SourceError(
+          "URL_INVALID",
+          `This web address is too long. The limit is ${MAX_URL_CHARS} characters after special characters are encoded.`,
+        );
+      }
+      return { url: normalized };
     },
 
     async listItems(cfg: UrlConfig) {

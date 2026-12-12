@@ -1,6 +1,8 @@
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LIMITS, UploadResponseSchema } from "@docchat/shared";
+import type { Ctx } from "../../src/db/types";
+import { activateVersion } from "../../src/db/repos/versions";
 
 const BASE = "http://localhost:8787";
 const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -450,7 +452,66 @@ describe("POST /api/documents", () => {
     await errorOf(await post(user, uniquePdf(), "a.pdf", replace), 503, "INGEST_UNAVAILABLE");
     expect(await totals(user)).toEqual(before);
   });
+
+  it("a replacement whose Workflow cannot start leaves the recorded number at 1, and version 1 still activates", async () => {
+    const user = await newUser();
+    const first = await uploaded(await post(user, PDF));
+    createWorkflow.mockRejectedValueOnce(new Error("down"));
+    const replace = { "X-Replace-Document-Id": first.documentId };
+    await errorOf(await post(user, uniquePdf(), "a.pdf", replace), 503, "INGEST_UNAVAILABLE");
+
+    const [doc] = await rows<{ latest_version_no: number }>(
+      "SELECT latest_version_no FROM documents WHERE id = ?",
+      first.documentId,
+    );
+    expect(doc?.latest_version_no).toBe(1);
+    expect(await activateVersion(await ctxOf(user), first.documentId, first.versionId)).toBe(true);
+  });
+
+  it("keeps a started version when a later write fails: the Workflow owns it and the upload still returns 202", async () => {
+    const user = await newUser();
+    const first = await uploaded(await post(user, PDF));
+    const ctx = await ctxOf(user);
+    // The Workflow activates its own version before the route's later writes run.
+    createWorkflow.mockImplementationOnce(async (options) => {
+      const { documentId, versionId } = (options as unknown as { params: { documentId: string; versionId: string } })
+        .params;
+      await activateVersion(ctx, documentId, versionId);
+      return { id: "wf" } as WorkflowInstance;
+    });
+    // The route's write of workflow_instance_id fails after the Workflow has started.
+    await env.DB.prepare(
+      "CREATE TRIGGER fail_workflow_write BEFORE UPDATE OF workflow_instance_id ON document_versions BEGIN SELECT RAISE(ABORT, 'forced write failure'); END",
+    ).run();
+    try {
+      const second = await uploaded(
+        await post(user, uniquePdf(), "b.pdf", { "X-Replace-Document-Id": first.documentId }),
+      );
+      expect(second.versionNo).toBe(2);
+      const [doc] = await rows<{ active_version_id: string; latest_version_no: number }>(
+        "SELECT active_version_id, latest_version_no FROM documents WHERE id = ?",
+        first.documentId,
+      );
+      expect(doc).toEqual({ active_version_id: second.versionId, latest_version_no: 2 });
+      const [version] = await rows<{ status: string }>(
+        "SELECT status FROM document_versions WHERE id = ?",
+        second.versionId,
+      );
+      expect(version?.status).toBe("ready");
+    } finally {
+      await env.DB.prepare("DROP TRIGGER IF EXISTS fail_workflow_write").run();
+    }
+  });
 });
+
+/** The workspace owner's context, for the repository calls a test makes directly. */
+async function ctxOf(user: User): Promise<Ctx> {
+  const [owner] = await rows<{ owner_user_id: string }>(
+    "SELECT owner_user_id FROM workspaces WHERE id = ?",
+    user.workspaceId,
+  );
+  return { userId: owner!.owner_user_id, workspaceId: user.workspaceId };
+}
 
 describe("GET /api/documents/:id/file", () => {
   it("streams the original with private headers, to its owner only", async () => {

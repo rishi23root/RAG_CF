@@ -276,7 +276,7 @@ function header(data: ReportData): string[] {
     "",
     ...(data.fakes
       ? [
-          "**These numbers come from fake models (hashed-word embeddings, a position-based reranker, a first-sentence answerer). They show that the harness runs end to end and say nothing about answer quality.**",
+          "**These numbers come from fake models (hashed-word embeddings, a word-overlap reranker, a first-sentence answerer). They show that the harness runs end to end and say nothing about answer quality.**",
           "",
         ]
       : []),

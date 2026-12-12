@@ -3,7 +3,7 @@
 // Keys hold ids and numbers only: no chunk text is stored here (CLAUDE.md, rule 5).
 
 import { z } from "zod";
-import type { ChatModel, ChatRequest, EmbeddingProvider, MarkdownConverter } from "@docchat/providers";
+import type { ChatModel, ChatRequest, EmbeddingProvider, MarkdownConverter, Reranker } from "@docchat/providers";
 import { INSIGHT_SYSTEM_PROMPT, REWRITE_PROMPT } from "@docchat/rag";
 import { splitSentences } from "@docchat/shared";
 import type { ChunkVector, ChunkVectorMetadata, VectorStore } from "./vectors";
@@ -55,6 +55,42 @@ export class LocalHashEmbedder implements EmbeddingProvider {
 
   async embed(texts: string[]): Promise<number[][]> {
     return texts.map(hashEmbed);
+  }
+}
+
+const STOP_WORDS = new Set([
+  "about", "from", "have", "that", "their", "there", "this", "what", "when", "where", "which", "with", "your",
+  "does", "into", "will", "than", "much", "many", "more", "over", "are", "can", "how", "who", "why", "was",
+  "the", "and", "for", "not", "any", "all", "its", "our", "you", "did", "has", "had", "but", "out", "per",
+  "were", "been", "being", "would", "could", "should", "may", "might", "must", "shall", "get", "got", "give",
+  "tell", "show", "list", "document", "documents", "say", "says",
+]);
+
+/** Lowercase words of three or more characters, or holding a digit, without common question words. */
+function contentWords(text: string): string[] {
+  const words = text.normalize("NFKC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return words.filter((w) => (w.length >= 3 || /\d/.test(w)) && !STOP_WORDS.has(w));
+}
+
+/** The share of the question's content words that the passage contains. */
+export function shareOfWords(query: string, passage: string): number {
+  const wanted = new Set(contentWords(query));
+  if (wanted.size === 0) return 0;
+  const have = new Set(contentWords(passage));
+  let hits = 0;
+  for (const word of wanted) if (have.has(word)) hits += 1;
+  return hits / wanted.size;
+}
+
+/**
+ * Local-only reranker. The score is the share of the question's words the passage holds, squared, so a passage
+ * holding a third of the words (0.11) stays under the refuse threshold and half of them (0.25) passes it.
+ */
+export class LocalOverlapReranker implements Reranker {
+  readonly model = "local-overlap";
+
+  async rerank(query: string, passages: string[]): Promise<Array<{ index: number; score: number }>> {
+    return passages.map((passage, index) => ({ index, score: shareOfWords(query, passage) ** 2 }));
   }
 }
 

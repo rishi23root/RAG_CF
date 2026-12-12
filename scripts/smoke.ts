@@ -2,8 +2,6 @@
 // It signs in to the demo account, uploads one file, asks an answerable and an unanswerable question, and deletes the
 // file with a verified receipt. Each step prints `ok` or `FAIL`; the first failure stops the run with exit code 1.
 // The upload is deleted even when a later step fails. Nothing from the server is printed except status and error codes.
-// `--local-fakes` (local URLs only) skips the unanswerable-question step: the local fake reranker scores every
-// question's top candidate 1.0, so nothing is refused locally. Without the flag that step always runs.
 import { randomBytes } from "node:crypto";
 import { parseArgs } from "node:util";
 import { newId } from "../apps/api/src/lib/ids";
@@ -28,8 +26,6 @@ export interface SmokeDeps {
   fetch: FetchLike;
   sleep?: SleepLike;
   log: (line: string) => void;
-  /** Set by `--local-fakes`: the unanswerable step is skipped. Only accepted with a local URL. */
-  localFakes?: boolean;
 }
 
 /** Stops the run after a failed step; the FAIL line is already printed. */
@@ -42,18 +38,14 @@ export async function smoke(args: string[], deps: SmokeDeps): Promise<number> {
     // pnpm may pass a leading "--" through; parseArgs would otherwise end option parsing there.
     const { values } = parseArgs({
       args: args[0] === "--" ? args.slice(1) : args,
-      options: { url: { type: "string" }, "local-fakes": { type: "boolean" } },
+      options: { url: { type: "string" } },
       strict: true,
     });
     const url = new URL(values.url ?? DEFAULT_URL);
     if (url.protocol !== "http:" && url.protocol !== "https:")
       throw new Error("--url must be an http or https origin");
-    const localFakes = values["local-fakes"] === true;
-    if (localFakes && !isLocalHost(url.hostname)) {
-      throw new Error("--local-fakes is only for a local URL");
-    }
     const { email, password } = demoCredentials(deps.env);
-    return await runSteps(url, email, password, { ...deps, localFakes });
+    return await runSteps(url, email, password, deps);
   } catch (error) {
     log(error instanceof Error ? error.message : String(error));
     return 1;
@@ -144,18 +136,14 @@ async function runSteps(
       }
     });
 
-    if (deps.localFakes === true) {
-      log("skip unanswerable question (local fakes: the fake reranker passes every question)");
-    } else {
-      await step("unanswerable question", async () => {
-        const conversationId = pending.conversationId;
-        if (conversationId === null) throw new Error("there is no conversation to ask in");
-        const answer = await client.ask(conversationId, "What is the boiling point of zorbium?");
-        if (answer.status !== "refused") {
-          throw new Error(`the answer status was ${answer.status ?? "missing"}, expected refused`);
-        }
-      });
-    }
+    await step("unanswerable question", async () => {
+      const conversationId = pending.conversationId;
+      if (conversationId === null) throw new Error("there is no conversation to ask in");
+      const answer = await client.ask(conversationId, "What is the boiling point of zorbium?");
+      if (answer.status !== "refused") {
+        throw new Error(`the answer status was ${answer.status ?? "missing"}, expected refused`);
+      }
+    });
 
     await step("delete with verified receipt", async () => {
       const receiptId = await client.deleteDocument(documentId);

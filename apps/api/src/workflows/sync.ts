@@ -15,7 +15,7 @@ import {
   getWorkspaceUsage,
   listDocumentsBySource,
   listVersions,
-  updateDocument,
+  raiseLatestVersion,
   updateVersion,
 } from "../db/repos/documents";
 import { deleteSource, getLiveSource, getSource, parseSourceConfig, updateSource } from "../db/repos/sources";
@@ -137,11 +137,7 @@ async function importSource(
   const made = await getVersion(ctx, ids.versionId);
   if (made) {
     const document = await getDocument(ctx, made.document_id);
-    if (document) {
-      await updateDocument(ctx, document.id, {
-        latest_version_no: Math.max(document.latest_version_no, made.version_no),
-      });
-    }
+    if (document) await raiseLatestVersion(ctx, document.id, made.version_no);
     return { kind: "created", documentId: made.document_id, versionId: made.id };
   }
 
@@ -196,7 +192,7 @@ async function importSource(
       size_bytes: item.bytes.length,
     });
     if (!version) throw new Error("document missing");
-    await updateDocument(ctx, documentId, { latest_version_no: versionNo });
+    await raiseLatestVersion(ctx, documentId, versionNo);
     return { kind: "created", documentId, versionId };
   } catch (err) {
     // Best effort: the original error is the one to report.

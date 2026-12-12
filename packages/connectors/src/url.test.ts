@@ -139,6 +139,24 @@ describe("urlConnector", () => {
     });
   });
 
+  it("refuses a typed address under 2048 whose normalised form is over 2048", () => {
+    const connector = urlConnector({ fetch: answer(""), cleanHtml: fakeCleanHtml });
+    // Each of the 800 spaces is written as %20, three characters: 824 typed, 2424 normalised.
+    const typed = `https://example.com/a?q=${" ".repeat(800)}x`;
+    expect(typed.length).toBeLessThan(2048);
+    expect(codeOf(() => connector.validateConfig({ url: typed }))).toBe("URL_INVALID");
+    expect(() => connector.validateConfig({ url: typed })).toThrow(
+      "This web address is too long. The limit is 2048 characters after special characters are encoded.",
+    );
+  });
+
+  it("accepts a normalised address of exactly 2048 characters", () => {
+    const connector = urlConnector({ fetch: answer(""), cleanHtml: fakeCleanHtml });
+    const exact = `https://example.com/?q=${"a".repeat(2048 - "https://example.com/?q=".length)}`;
+    expect(exact.length).toBe(2048);
+    expect(connector.validateConfig({ url: exact })).toEqual({ url: exact });
+  });
+
   describe("charset", () => {
     /** Bytes of an ISO-8859-1 page with one 0xF1 (n with tilde) in the text. */
     const latin1Bytes = (text: string): Uint8Array => {

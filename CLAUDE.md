@@ -15,6 +15,7 @@ Specs: `docs/SRS.md` (requirements and design, Sections 1 to 14) and `docs/TASKS
 ## Commands
 - `pnpm i` · `pnpm dev` (creates `.dev.vars` if missing; runs `pnpm run provision` only when `CLOUDFLARE_API_TOKEN` is set; applies local D1 migrations; builds; runs `wrangler dev --env dev`) · `pnpm run provision`, then `pnpm run deploy` (`run` is needed because pnpm has its own deploy command; the steps are in `scripts/deploy.ts`)
 - `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm test:e2e` · `pnpm eval`
+- `pnpm seed:demo [--url <origin>]` (creates the demo account and loads `demo/corpus`) · `pnpm smoke --url <origin>` (end-to-end check of a running app); both need `DEMO_SEED_EMAIL` and `DEMO_SEED_PASSWORD`
 - DB: `pnpm db:migrate:local` / `pnpm db:migrate:remote` (`wrangler d1 migrations apply DB --local/--remote -c wrangler.jsonc`). New migration files only; never edit an applied migration.
 
 ## Infrastructure rules (hard requirement)

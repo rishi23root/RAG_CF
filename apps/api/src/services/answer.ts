@@ -80,6 +80,7 @@ async function firstDelta(iterator: AsyncIterator<string>, ms: number): Promise<
   return withTimeout(Promise.resolve(iterator.next()), ms);
 }
 
+/** At most SNIPPET_CHARS code points, which is how the schema counts (zod 4), so a surrogate pair is never split. */
 function snippetOf(text: string): string {
   return Array.from(text.replace(/\s+/g, " ").trim())
     .slice(0, SNIPPET_CHARS)
