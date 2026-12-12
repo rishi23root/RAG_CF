@@ -1,6 +1,6 @@
 # Example Manufacturing Ltd. Annual Operations Report, Financial Year 2025
 
-Prepared by the Operations Office for the Board of Directors. All figures are for the financial year ending 31 December 2025 unless a table says otherwise. Money amounts are in thousands of currency units (k CU). This document is fictional and was written for the DocChat demonstration.
+Prepared by the Operations Office for the Board of Directors. All figures are for the financial year ending 31 December 2025 unless a table says otherwise. Money amounts are in thousands of currency units (k CU). This document is fictional and was written for the RAG Chat demonstration.
 
 ## 1. Summary
 

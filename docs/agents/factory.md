@@ -60,7 +60,7 @@
 ## Fleet
 
 - **Mode:** pilot. Leave it as pilot until one ticket has gone the whole way. Only the owner changes this line
-- **Families:** manager Anthropic, builders Anthropic, reviewers OpenAI
+- **Families:** manager Cursor Grok 4.7, builders Cursor Grok 4.7 (high) or Codex gpt-6-luna, reviewers Codex gpt-6-luna and Antigravity Gemini 4 Neon. No Claude models until Mon 14 Dec 2026 3:30 AM IST. codex_2 is out of quota.
 - **Machines that may run workers:** this one
 - **Ports and local databases:** each builder passes its own `--port` and `--persist-to` to `wrangler dev --local`
 - **Council models**, if a council is used: the `## Councils` pool in `.factory`

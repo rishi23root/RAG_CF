@@ -1,4 +1,4 @@
-// HTTP client for the operator scripts (seed-demo, smoke). It calls a running DocChat over its public API with plain
+// HTTP client for the operator scripts (seed-demo, smoke). It calls a running RAG Chat over its public API with plain
 // fetch, keeps its own cookie jar and checks every response against the shared zod schemas. A failure names the step,
 // the HTTP status and, when there is one, the API error code. It never prints a body, an email, a password or a cookie.
 import { z } from "zod";

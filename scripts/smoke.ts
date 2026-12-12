@@ -1,4 +1,4 @@
-// `pnpm smoke --url <origin>`: an end-to-end check of a running DocChat, run after every deploy (scripts/deploy.ts).
+// `pnpm smoke --url <origin>`: an end-to-end check of a running RAG Chat, run after every deploy (scripts/deploy.ts).
 // It signs in to the demo account, uploads one file, asks an answerable and an unanswerable question, and deletes the
 // file with a verified receipt. Each step prints `ok` or `FAIL`; the first failure stops the run with exit code 1.
 // The upload is deleted even when a later step fails. Nothing from the server is printed except status and error codes.

@@ -44,6 +44,11 @@ test("the signed-in header links to Documents, Chat and Sources", async ({
   await page.goto("/documents");
   await expect(page.getByText("Loading your documents…")).toHaveCount(0);
 
+  await expect(page.getByRole("link", { name: "RAG Chat", exact: true })).toHaveAttribute(
+    "href",
+    "/documents",
+  );
+
   const nav = page.getByRole("navigation", { name: "Main" });
   const documents = nav.getByRole("link", { name: "Documents", exact: true });
   const chat = nav.getByRole("link", { name: "Chat", exact: true });

@@ -5,7 +5,7 @@ const steps = [
   },
   {
     title: "Ask a question",
-    body: "DocChat searches only your documents and picks the passages that match your question.",
+    body: "RAG Chat searches only your documents and picks the passages that match your question.",
   },
   {
     title: "Check the source",

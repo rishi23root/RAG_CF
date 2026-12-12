@@ -29,16 +29,29 @@ function statusOf(detail: DocumentDetail, waiting: boolean): Status | null {
     if (latest !== null && isProcessing(latest.status)) {
       return { text: "The summary appears once processing finishes.", live: true };
     }
-    if (latest?.status === "failed") return { text: "No summary: processing failed.", live: false };
-    return { text: "No summary is available for this document.", live: false };
+    if (latest?.status === "failed") {
+      return { text: "No summary: processing failed. Replace the file to try again.", live: false };
+    }
+    return {
+      text: "No summary is available for this document. Replace the file, or ask once a version is ready.",
+      live: false,
+    };
   }
   const { insights } = detail;
   if (insights?.status === "ready") return null;
   if (insights?.status === "failed") {
-    return { text: "We could not summarise this document.", live: false };
+    return {
+      text: "We could not summarise this document. Re-index it, or replace the file.",
+      live: false,
+    };
   }
   if (waiting) return { text: "The summary is being prepared…", live: true };
-  if (insights === null) return { text: "No summary is available for this document.", live: false };
+  if (insights === null) {
+    return {
+      text: "No summary is available for this document. Ask about it, or replace the file.",
+      live: false,
+    };
+  }
   return {
     text: "The summary is taking longer than usual. Reload the page to check again.",
     live: false,

@@ -2,7 +2,7 @@
 
 Example Manufacturing Ltd. | Policy version 1 | Effective 1 January 2025
 
-This policy is fictional. It was written for the DocChat demonstration.
+This policy is fictional. It was written for the RAG Chat demonstration.
 
 ## 1. Purpose and Scope
 

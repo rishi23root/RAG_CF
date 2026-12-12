@@ -119,7 +119,7 @@ export function SignInForm({ siteKey }: { siteKey: string }) {
         {pending ? "Signing in..." : "Sign in"}
       </Button>
       <p className="text-sm text-muted-foreground">
-        New to DocChat?{" "}
+        New to RAG Chat?{" "}
         <Link href="/sign-up" className="underline underline-offset-4">
           Create an account
         </Link>

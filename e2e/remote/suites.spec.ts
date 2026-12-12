@@ -1,4 +1,4 @@
-// The remote variant of the four local integration suites (ADR-028). Hand-run only, against a deployed DocChat:
+// The remote variant of the four local integration suites (ADR-028). Hand-run only, against a deployed RAG Chat:
 //
 //   E2E_BASE_URL=https://<host> REMOTE_A_EMAIL=... REMOTE_A_PASSWORD=... REMOTE_B_EMAIL=... REMOTE_B_PASSWORD=... \
 //     pnpm test:remote

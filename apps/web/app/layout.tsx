@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "DocChat",
+  title: "RAG Chat",
   description: "Ask questions about your own documents and see exactly where each answer came from.",
 };
 

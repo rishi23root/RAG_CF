@@ -2,7 +2,7 @@
 
 Example Manufacturing Ltd. | Policy version 2 | Effective 1 July 2026, replaces version 1
 
-This policy is fictional. It was written for the DocChat demonstration.
+This policy is fictional. It was written for the RAG Chat demonstration.
 
 ## 1. Purpose and Scope
 

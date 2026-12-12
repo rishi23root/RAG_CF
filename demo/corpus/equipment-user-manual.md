@@ -2,7 +2,7 @@
 
 Example Manufacturing Ltd. | Document version 3.1 | Applies to firmware 2.4 and later
 
-This manual is fictional. It was written for the DocChat demonstration and describes an invented laboratory device.
+This manual is fictional. It was written for the RAG Chat demonstration and describes an invented laboratory device.
 
 ## 1. Introduction
 
