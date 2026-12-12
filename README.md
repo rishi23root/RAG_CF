@@ -20,7 +20,7 @@ To try the local version, follow section 3. Then:
 
 The URLs below assume the default port 8787. If you started the app with `--port <port>`, use that port instead.
 
-1. Sign up at `http://localhost:8787/sign-up`. The landing page `/` has no links yet.
+1. Open `http://localhost:8787/` and choose **Sign up** (or go straight to `/sign-up`).
 2. On `/documents`, click **Choose files** (drag and drop also works) and pick a `.txt`, `.md` or text-layer `.pdf`. The upload starts as soon as the files are picked. Sample files: `fixtures/eval/handbook-v1.md`, `fixtures/formats/sample.md`, `fixtures/pdfs/text-report.pdf`.
 3. Wait until the document shows Ready.
 4. Ask a question on `/chat`. In local fake mode the answer is only the first sentence of the cited source.
