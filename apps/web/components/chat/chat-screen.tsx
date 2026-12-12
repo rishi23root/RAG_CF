@@ -184,7 +184,7 @@ export function ChatScreen() {
   const empty = !loading && !loadError && messages.length === 0;
 
   return (
-    <div className="flex flex-col gap-6 sm:flex-row">
+    <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
       <ConversationList
         conversations={conversations}
         openId={pathId}
@@ -196,8 +196,13 @@ export function ChatScreen() {
         onChanged={reloadList}
         onError={setListError}
       />
-      <div className="flex min-w-0 flex-1 flex-col gap-4">
-        <h1 className="text-xl font-semibold tracking-tight">Chat</h1>
+      <div className="flex min-w-0 flex-1 flex-col gap-4 rounded-xl border bg-card p-4 text-card-foreground shadow-sm sm:p-5">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight">Chat</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Answers use only the documents in the scope below, and each one cites its passage.
+          </p>
+        </div>
         <ScopeSelector
           selected={scope}
           documents={documents}
@@ -213,8 +218,8 @@ export function ChatScreen() {
           </Alert>
         )}
         {empty && (
-          <div className="flex flex-col items-start gap-3">
-            <p className="text-muted-foreground">Ask a question about your documents.</p>
+          <div className="flex flex-col items-start gap-3 rounded-lg border border-dashed bg-background px-4 py-6">
+            <p className="text-foreground">Ask a question about your documents.</p>
             <Suggestions documents={documents} onPick={setDraft} />
           </div>
         )}

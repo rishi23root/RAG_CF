@@ -1,5 +1,6 @@
 import Link from "next/link";
 
+import { ThemeToggle } from "@/components/theme-toggle";
 import { Button } from "@/components/ui/button";
 
 import { HowItWorks } from "./how-it-works";
@@ -8,7 +9,8 @@ import { Privacy } from "./privacy";
 export default function LandingPage() {
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-col gap-16 px-4 py-10 sm:px-6 md:py-16">
-      <div className="flex flex-col gap-6">
+      <div className="flex items-start justify-between gap-4">
+      <div className="flex min-w-0 flex-col gap-6">
         <p className="text-sm font-semibold tracking-tight">RAG Chat</p>
         <h1 className="max-w-3xl text-3xl font-semibold tracking-tight text-balance md:text-5xl">
           Ask your documents, and see where each answer came from
@@ -31,6 +33,8 @@ export default function LandingPage() {
             Reviewers: use the demo login from the submission email.
           </p>
         </div>
+      </div>
+        <ThemeToggle />
       </div>
       <HowItWorks />
       <Privacy />

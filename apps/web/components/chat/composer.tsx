@@ -19,7 +19,7 @@ export function Composer({ value, onChange, onSend, sending, disabled }: Props) 
 
   return (
     <form
-      className="flex flex-col items-end gap-2"
+      className="mt-auto flex flex-col items-end gap-2 border-t pt-3"
       onSubmit={(event) => {
         event.preventDefault();
         submit();
@@ -41,7 +41,7 @@ export function Composer({ value, onChange, onSend, sending, disabled }: Props) 
           event.preventDefault();
           submit();
         }}
-        className="w-full rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
       />
       <Button type="submit" aria-disabled={sending || disabled || undefined}>
         Ask

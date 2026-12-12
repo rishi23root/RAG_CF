@@ -55,7 +55,10 @@ export function ConversationList({
   }
 
   return (
-    <nav aria-label="Conversations" className="flex shrink-0 flex-col gap-2 sm:w-[200px]">
+    <nav
+      aria-label="Conversations"
+      className="flex shrink-0 flex-col gap-2 sm:w-56 lg:sticky lg:top-0 lg:max-h-[calc(100dvh-6.5rem)] lg:overflow-y-auto lg:pr-3"
+    >
       <Button asChild variant="outline" size="sm">
         <Link href="/chat" onClick={onNew}>
           New chat
