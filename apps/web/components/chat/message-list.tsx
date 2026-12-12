@@ -10,7 +10,7 @@ export function MessageList({ messages }: { messages: ChatMessage[] }) {
         message.role === "user" ? (
           <p
             key={message.key}
-            className="self-end rounded-lg bg-secondary px-3 py-2 text-sm whitespace-pre-wrap"
+            className="max-w-[85%] self-end rounded-lg bg-primary px-3 py-2 text-sm whitespace-pre-wrap text-primary-foreground"
           >
             <span className="sr-only">You asked: </span>
             {message.content}
@@ -36,7 +36,10 @@ function AssistantMessage({ message }: { message: ChatMessage }) {
           : null;
 
   return (
-    <article aria-busy={message.busy} className="flex flex-col gap-2 text-sm">
+    <article
+      aria-busy={message.busy}
+      className="flex max-w-[90%] flex-col gap-2 rounded-lg border bg-background px-3 py-2 text-sm"
+    >
       {message.stage && <p className="text-muted-foreground">{message.stage}</p>}
       {status === "refused" ? (
         <RefusalCard
