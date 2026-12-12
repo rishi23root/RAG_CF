@@ -1140,7 +1140,9 @@ test.describe("the document page", () => {
     });
     // The page now shows only the receipt: no "not available" alert, and no polling left to bring one back.
     await page.waitForTimeout(3000);
-    await expect(page.getByText("This document is not available.", { exact: true })).toHaveCount(0);
+    await expect(
+      page.getByText("This document is not available. Return to All documents.", { exact: true }),
+    ).toHaveCount(0);
     await expect(page.getByRole("heading", { level: 1 })).toHaveCount(0);
     await expect(receipts.getByText(/^Deleted and verified: 1 stored file/)).toBeVisible();
   });
@@ -1154,7 +1156,9 @@ test.describe("the document page", () => {
       questions: [],
     });
     await expect(
-      page.getByText("We could not summarise this document.", { exact: true }),
+      page.getByText("We could not summarise this document. Re-index it, or replace the file.", {
+        exact: true,
+      }),
     ).toBeVisible();
     await expect(page.getByRole("region", { name: "Summary" })).toHaveCount(0);
   });
