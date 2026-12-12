@@ -38,6 +38,7 @@ import { getChunk, getInsight } from "../db/repos/chunks";
 import { createSource, listSources } from "../db/repos/sources";
 import type { Ctx, DocumentRow, SourceRow, VersionRow } from "../db/types";
 import { newId } from "../lib/ids";
+import { log } from "../lib/log";
 import { AppError } from "../middleware/error";
 import { rateLimitUpload } from "../middleware/rate-limit";
 import { requireCtx, requireSession } from "../middleware/session";
@@ -195,8 +196,9 @@ type VersionWrite = {
 };
 
 /**
- * Writes one version's row, starts its ingestion and records the workflow id and the latest number.
- * Returns the version number. On failure it removes what this call wrote, including `key`.
+ * Writes one version's row and starts its ingestion, then records the workflow id and the latest number.
+ * Returns the version number. A failure before the Workflow starts removes what this call wrote, including `key`;
+ * after it starts, the Workflow owns the version and the two records are best effort.
  */
 async function writeVersion(ctx: Ctx, write: VersionWrite): Promise<number> {
   try {
@@ -214,8 +216,16 @@ async function writeVersion(ctx: Ctx, write: VersionWrite): Promise<number> {
     // Checked again now that the rows exist: parallel uploads must not pass a limit together.
     await assertWithinQuota(ctx, write.quota, true);
     await startIngest({ workspaceId: ctx.workspaceId, documentId: write.documentId, versionId: write.versionId });
-    await updateVersion(ctx, write.versionId, { workflow_instance_id: write.versionId });
-    await raiseLatestVersion(ctx, write.documentId, versionNo);
+    // Once the Workflow has started it owns the version: it may already have activated it, and it records its own
+    // workflow id and number. So these two writes are best effort: a failure here must neither remove the version
+    // (the catch below) nor fail a request whose ingestion has started.
+    const recorded = await Promise.allSettled([
+      updateVersion(ctx, write.versionId, { workflow_instance_id: write.versionId }),
+      raiseLatestVersion(ctx, write.documentId, versionNo),
+    ]);
+    if (recorded.some((result) => result.status === "rejected")) {
+      log("ingest.record_failed", { documentId: write.documentId, versionId: write.versionId });
+    }
     return versionNo;
   } catch (err) {
     // Best effort: the original error is the one to report.
