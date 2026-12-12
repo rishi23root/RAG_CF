@@ -1,0 +1,26 @@
+{
+  "name": "@docchat/rag",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./parse": "./src/parse/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "fixtures": "tsx ../../scripts/make-fixtures.ts"
+  },
+  "dependencies": {
+    "@docchat/shared": "workspace:*",
+    "unpdf": "3.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "@types/pdfkit": "0.17.7",
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261207.1",
+    "pdfkit": "0.21.0",
+    "typescript": "6.0.3"
+  }
+}

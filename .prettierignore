@@ -1,0 +1,9 @@
+.open-next
+.next
+.wrangler
+node_modules
+pnpm-lock.yaml
+packages/shared/src/cloudflare-env.d.ts
+docs/SRS.md
+docs/TASKS.md
+CLAUDE.md

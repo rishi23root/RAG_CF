@@ -1,0 +1,18 @@
+<!-- page 1 -->
+
+# Inventory Summary
+
+The table lists stock held at the main distribution centre on the last working day. Prices are current unit costs, and quantities were counted at the month-end stock check.
+
+Table: Inventory Summary (page 1)
+
+| Item | SKU | Qty | Unit price |
+| --- | --- | --- | --- |
+| Wireless keyboard | WX-1001 | 24 | $12.50 |
+| USB-C charging cable | WX-1002 | 140 | $4.99 |
+| Industrial desk lamp with adjustable arm | WX-1003 | 18 | $39.00 |
+| Ergonomic mouse | WX-1004 | 52 | $21.75 |
+| Laminated floor sign | WX-1005 | 9 | $8.20 |
+| Stacking storage bin | WX-1006 | 36 | $15.40 |
+
+Items marked for review will be recounted before the next replenishment order is placed. Discrepancies above two percent are escalated to the inventory control team.

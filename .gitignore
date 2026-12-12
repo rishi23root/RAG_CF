@@ -1,0 +1,24 @@
+node_modules/
+.pnpm-store/
+.next/
+.open-next/
+.wrangler/
+.turbo/
+dist/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+next-env.d.ts
+
+# secrets: never commit values
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.env
+.env.*
+!.env.example
+.secrets.json
+
+.DS_Store
+*.log

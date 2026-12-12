@@ -1,0 +1,26 @@
+---
+description: DocChat web UI rules for apps/web: shadcn/ui, Tailwind v4, Next.js 16, accessibility, no trackers, error shape. CLAUDE.md is the source.
+globs: apps/web/**
+alwaysApply: false
+---
+
+# UI rules (apps/web)
+
+Source: `CLAUDE.md`. If this file and `CLAUDE.md` differ, `CLAUDE.md` wins.
+
+## Stack
+- Next.js 16 with the App Router, built with `@opennextjs/cloudflare`.
+- Tailwind CSS v4.
+- shadcn/ui components. They live in `apps/web/components/ui`.
+- `next dev` does not run Workflows. Test the full pipeline on the built Worker.
+
+## Accessibility
+- Accessible UI: labels, focus, and aria-live for streaming answers.
+
+## Privacy and errors
+- Load no third-party trackers.
+- API errors have the shape `{ error: { code, message, requestId } }`.
+
+## Tests
+- End-to-end tests use Playwright (`pnpm test:e2e`).
+- Each UI change adds or updates tests that prove its acceptance criteria.

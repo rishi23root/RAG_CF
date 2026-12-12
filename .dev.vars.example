@@ -1,0 +1,6 @@
+# Copy to .dev.vars (git-ignored). `pnpm dev` does this for you and generates BETTER_AUTH_SECRET.
+# Names only: never commit real values.
+BETTER_AUTH_SECRET=
+# Cloudflare's public Turnstile test secret (always passes, works on localhost)
+TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+# Without CLOUDFLARE_API_TOKEN, `pnpm dev` turns on local fakes for Workers AI and Vectorize itself.

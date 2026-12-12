@@ -1,0 +1,42 @@
+---
+description: DocChat API privacy rules: workspace scoping, the Vectorize gate, logging, delete, validation. CLAUDE.md is the source.
+globs: apps/api/**
+alwaysApply: false
+---
+
+# Privacy rules (apps/api)
+
+Source: `CLAUDE.md`, product rules 1, 2, 3, 4, 5, 7 and 8. If this file and `CLAUDE.md` differ, `CLAUDE.md` wins.
+
+## Workspace scoping
+- Scope every query on user data by `workspace_id` from the session (`req.ctx`). Never take it from the request.
+- SQL lives only in the repositories under `apps/api/src/db/`. Each takes `ctx` as its first argument.
+- For another workspace's id, return 404, not 403.
+
+## Vectorize is a candidate generator
+- Query Vectorize with `namespace: ctx.workspaceId`.
+- Check every candidate in D1 against `documents.active_version_id`, `state = 'active'` and `workspace_id`.
+- Never send a chunk to the model that did not pass this check.
+
+## Vectorize writes are asynchronous
+- Never assume an upsert or delete is visible at once.
+- Ingestion waits for visibility before it activates a version. Deletion verifies before it writes a receipt.
+- Vector metadata is `version_id`, `document_id`, `kind` and `page_start` only. Chunk text stays in D1.
+
+## No content in logs
+- Log only with `log()` from `apps/api/src/lib/log.ts`. Its fields are allow-listed: ids, counts, durations, status and model.
+- Never log document text, chunks, prompts, questions, answers, filenames or imported URLs.
+- Never `console.log` a request body.
+
+## Delete means gone
+- Deleting a document removes its R2 objects, vectors, chunks, FTS rows, insights and versions.
+- It also redacts the chat answers that cited it.
+- Keep no cache of derived content.
+
+## Validation and fetch
+- Validate every body, query and header with zod.
+- Check file types by magic bytes. Sanitise FTS queries.
+- Fetch URL imports only through the SSRF-safe fetch in `apps/api/src/lib/ssrf.ts`.
+
+## Secrets
+- Never hardcode, print or commit a secret value.
