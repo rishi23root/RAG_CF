@@ -234,6 +234,8 @@ test("a 429 shows a readable message with the request id", async ({ page }) => {
 });
 
 test("the scope chips show the saved scope after a reload", async ({ page }) => {
+  // Two uploads, an answer, and two reloads. The chips stay "All documents" until the conversation loads.
+  test.setTimeout(60_000);
   await fakeStream(page);
   await openChat(page);
   const tag = uniqueTag();
@@ -250,6 +252,7 @@ test("the scope chips show the saved scope after a reload", async ({ page }) => 
   await expect(page).toHaveURL(/\/chat\/[0-9A-Z]{26}$/);
 
   await page.reload();
+  await expect(page.getByText("Loading the conversation…")).toHaveCount(0);
   await expect(chips(page).getByRole("listitem")).toHaveText([`${one}×`]);
 
   const saved = () => page.waitForResponse((r) => r.request().method() === "PATCH" && r.ok());
@@ -261,6 +264,7 @@ test("the scope chips show the saved scope after a reload", async ({ page }) => 
   await page.getByRole("button", { name: `Remove ${one}` }).click();
   await response;
   await page.reload();
+  await expect(page.getByText("Loading the conversation…")).toHaveCount(0);
   await expect(chips(page).getByRole("listitem")).toHaveText([`${two}×`]);
 });
 

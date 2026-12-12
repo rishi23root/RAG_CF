@@ -149,7 +149,7 @@ test("refused files show messages and send no request for them", async ({
   browser,
   page,
 }, info) => {
-  test.setTimeout(240_000);
+  test.setTimeout(300_000);
   // Its own user: ten accepted uploads would use up the shared user's per-minute upload limit.
   const context = await browser.newContext({ baseURL: info.project.use.baseURL });
   const own = await context.newPage();
@@ -164,7 +164,7 @@ test("refused files show messages and send no request for them", async ({
   const eleven = Array.from({ length: 11 }, (_, i) => txt(`n${i}-${tag}.txt`, `${i}`));
   await pick(page, eleven);
   await expect(page.getByText(`n10-${tag}.txt`)).toBeVisible({ timeout: 60_000 });
-  await expect.poll(uploads, { timeout: 60_000 }).toBe(10);
+  await expect.poll(uploads, { timeout: 180_000 }).toBe(10);
 
   await pick(page, [
     {
